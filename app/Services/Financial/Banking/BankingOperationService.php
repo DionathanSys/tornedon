@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\Access\UserAccessService;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Financial\Banking\Providers\IntegraBancosPayloadBuilder;
+use App\Services\Financial\Banking\Providers\IntegraBancosResponse;
 use App\Services\Financial\Pix\PixChargeIssuanceService;
 use App\Support\Financial\InstallmentPaymentGuard;
 use Filament\Facades\Filament;
@@ -129,7 +130,8 @@ final class BankingOperationService
             $charge = $charge->newQuery()->lockForUpdate()->findOrFail($charge->id);
             $localFailure = ($charge->status->value === 'registration_failed' && ($charge->request_snapshot === null || in_array($charge->provider_response_code, ['1', '23', 'LOCAL_VALIDATION'], true)))
                 || ($charge->status->value === 'pending_registration' && $charge->request_sent_at === null)
-                || ($charge->status->value === 'uncertain' && $this->hasPixValidationRejection($charge));
+                || ($charge->status->value === 'uncertain' && $this->hasPixValidationRejection($charge))
+                || $this->hasRegistrationAuthenticationRejection($charge);
             $field = $charge instanceof BankSlip ? 'bank_slip_id' : 'pix_charge_id';
             $evidence = BankingEvent::query()->where($field, $charge->id)->where('source', 'query')
                 ->where('operation', 'query')->latest('id')->first();
@@ -160,6 +162,19 @@ final class BankingOperationService
                 RegisterPixChargeJob::dispatch($charge->id)->afterCommit();
             }
         });
+    }
+
+    public function hasRegistrationAuthenticationRejection(BankSlip|PixCharge $charge): bool
+    {
+        return in_array($charge->status->value, ['processing', 'registration_failed', 'uncertain'], true)
+            && $charge->operation_kind === 'register'
+            && IntegraBancosResponse::authenticationRejected((array) $charge->provider_payload)
+            && $charge->registered_at === null && $charge->paid_at === null
+            && blank($charge->provider_charge_id) && blank($charge->provider_operation_id)
+            && in_array((string) $charge->provider_status_code, ['', '9'], true)
+            && ($charge instanceof BankSlip
+                ? blank($charge->pdf_url) && blank($charge->digitable_line) && blank($charge->barcode)
+                : blank($charge->qr_code) && blank($charge->pix_copy_paste));
     }
 
     private function hasPixValidationRejection(BankSlip|PixCharge $charge): bool

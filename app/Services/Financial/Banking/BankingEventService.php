@@ -88,6 +88,10 @@ final class BankingEventService
                 if ($message = data_get($event->payload, 'status_message')) {
                     $updates['provider_status_message'] = $message;
                 }
+                $details = IntegraBancosResponse::errorDetails($body);
+                if ($details && ! str_contains((string) $updates['provider_status_message'], $details)) {
+                    $updates['provider_status_message'] = trim(implode(' | ', array_filter([$updates['provider_status_message'], $details])));
+                }
                 if ($providerId = data_get($event->payload, 'provider_charge_id')) {
                     $updates['provider_charge_id'] = $providerId;
                 }
@@ -105,8 +109,16 @@ final class BankingEventService
                     $charge->update(['operation_kind' => $event->operation]);
                 }
                 $terminal = in_array($charge->status->value, ['paid', 'payment_returned', 'canceled'], true);
-                if (! data_get($event->payload, 'successful', false)) {
+                if (in_array($event->operation, ['register', 'query', 'GERACAO'], true)
+                    && app(BankingOperationService::class)->hasRegistrationAuthenticationRejection($charge)) {
+                    // A query can return the rejection of the asynchronous bank registration.
+                    $charge->update(['status' => 'registration_failed', 'operation_status' => 'failed',
+                        'last_error' => $updates['provider_status_message'] ?: $details]);
+                } elseif (! data_get($event->payload, 'successful', false)) {
                     $message = data_get($event->payload, 'message') ?: data_get($body, 'mensagem') ?: 'Operação rejeitada pelo provedor.';
+                    if ($details && ! str_contains($message, $details)) {
+                        $message .= ' | '.$details;
+                    }
                     if ($code === '4' || ($code === '3' && in_array($event->operation, ['register', 'update', 'cancel'], true))) {
                         if (! $terminal) {
                             $charge->update(['status' => $event->operation === 'register' ? 'processing' : $charge->status, 'operation_status' => 'pending', 'last_error' => null]);

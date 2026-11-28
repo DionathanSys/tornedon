@@ -28,6 +28,33 @@ final class IntegraBancosResponse
         return self::code($payload) === '4' && self::status($payload) === null;
     }
 
+    public static function authenticationRejected(array $payload): bool
+    {
+        return ((self::code($payload) === '16' && ($payload['sucesso'] ?? null) === false)
+                || (self::status($payload) === '9' && ($payload['evento'] ?? null) === 'GERACAO'))
+            && collect($payload['detalhes'] ?? [])->contains(
+                fn ($detail): bool => is_array($detail) && ($detail['codigo'] ?? null) === 'invalid_access_token'
+            );
+    }
+
+    public static function errorDetails(array $payload): ?string
+    {
+        return collect(['detalhes', 'erros', 'errors'])
+            ->flatMap(fn (string $key): array => is_array($payload[$key] ?? null) ? $payload[$key] : [])
+            ->map(function (mixed $error): ?string {
+                if (is_scalar($error)) {
+                    return (string) $error;
+                }
+                if (! is_array($error)) {
+                    return null;
+                }
+                $field = filled($error['campo'] ?? null) ? $error['campo'].': ' : '';
+                $message = $error['erro'] ?? $error['mensagem'] ?? $error['message'] ?? null;
+
+                return is_scalar($message) && filled($message) ? $field.$message : null;
+            })->filter()->unique()->implode('; ') ?: null;
+    }
+
     public static function date(mixed $value): ?CarbonImmutable
     {
         if (! is_string($value) || trim($value) === '') {

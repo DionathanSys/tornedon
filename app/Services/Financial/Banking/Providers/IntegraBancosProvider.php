@@ -384,29 +384,7 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
 
     private function responseErrors(array $payload): ?string
     {
-        $errors = data_get($payload, 'erros') ?? data_get($payload, 'errors');
-
-        if (! is_array($errors) || $errors === []) {
-            return null;
-        }
-
-        return collect($errors)
-            ->map(function (mixed $error): ?string {
-                if (is_scalar($error)) {
-                    return (string) $error;
-                }
-
-                if (! is_array($error)) {
-                    return null;
-                }
-
-                $field = filled($error['campo'] ?? null) ? (string) $error['campo'].': ' : '';
-                $message = (string) ($error['erro'] ?? $error['mensagem'] ?? $error['message'] ?? '');
-
-                return filled($message) ? $field.$message : null;
-            })
-            ->filter()
-            ->implode('; ') ?: null;
+        return IntegraBancosResponse::errorDetails($payload);
     }
 
     /**

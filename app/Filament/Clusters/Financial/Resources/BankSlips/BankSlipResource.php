@@ -183,11 +183,11 @@ class BankSlipResource extends Resource
                     ->label('Tentar registro novamente')
                     ->icon(Heroicon::ArrowPath)
                     ->color('warning')
-                    ->visible(fn (BankSlip $record): bool => ! $record->trashed() && in_array($record->status, [
+                    ->visible(fn (BankSlip $record): bool => ! $record->trashed() && (in_array($record->status, [
                         BankSlipStatus::PENDING_REGISTRATION,
                         BankSlipStatus::REGISTRATION_FAILED,
                         BankSlipStatus::UNCERTAIN,
-                    ], true))
+                    ], true) || app(BankingOperationService::class)->hasRegistrationAuthenticationRejection($record)))
                     ->schema([Textarea::make('reason')->label('Justificativa')->required()->minLength(10)->maxLength(2000)])
                     ->action(function (BankSlip $record, array $data): void {
                         try {

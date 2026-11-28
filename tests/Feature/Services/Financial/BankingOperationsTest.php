@@ -934,6 +934,102 @@ class BankingOperationsTest extends TestCase
         Queue::assertNotPushed(RegisterPixChargeJob::class);
     }
 
+    private function invalidBankApiKeyResponse(): array
+    {
+        return ['sucesso' => false, 'codigo' => 16,
+            'mensagem' => 'Rejeição, para mais detalhes verifique a propriedade detalhes.',
+            'detalhes' => [['codigo' => 'invalid_access_token', 'mensagem' => 'A chave de API fornecida é inválida']],
+            'erros' => null];
+    }
+
+    public function test_query_of_asynchronous_authentication_rejection_allows_registration_retry(): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'processing', 'operation_kind' => 'register', 'operation_status' => 'pending',
+            'request_snapshot' => ['identificacao' => 'PHASE2-001'], 'request_sent_at' => now()]);
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('query')->once()->andReturn($this->invalidBankApiKeyResponse());
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        app()->call([new QueryBankSlipJob($this->slip->id), 'handle']);
+
+        $charge = $this->slip->fresh();
+        $this->assertSame('registration_failed', $charge->status->value);
+        $this->assertSame('failed', $charge->operation_status);
+        $this->assertStringContainsString('A chave de API fornecida é inválida', $charge->last_error);
+        $this->assertStringContainsString('A chave de API fornecida é inválida', $charge->provider_status_message);
+        Livewire::test(ListBankSlips::class)
+            ->callTableAction('retry_registration', $charge, ['reason' => 'Chave da API bancária corrigida na conexão.'])
+            ->assertHasNoTableActionErrors()->assertNotified('Registro do boleto enfileirado.');
+
+        $this->assertSame('pending_registration', $charge->fresh()->status->value);
+        $this->assertNull($charge->fresh()->request_snapshot);
+        $this->assertNull($charge->fresh()->request_sent_at);
+        $this->assertSame('PHASE2-001', $charge->fresh()->provider_identification);
+        Queue::assertPushed(RegisterBankSlipJob::class, 1);
+        $this->assertTrue(app(BankingOperationService::class)->beginRegistration($charge));
+    }
+
+    public function test_existing_processing_charge_with_authentication_rejection_can_be_retried(): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'processing', 'operation_kind' => 'register', 'operation_status' => 'failed',
+            'provider_response_code' => '16', 'provider_payload' => $this->invalidBankApiKeyResponse(),
+            'request_snapshot' => ['identificacao' => 'PHASE2-001'], 'request_sent_at' => now()]);
+        Livewire::test(ListBankSlips::class)
+            ->callTableAction('retry_registration', $this->slip, ['reason' => 'Chave da API bancária corrigida na conexão.'])
+            ->assertHasNoTableActionErrors()->assertNotified('Registro do boleto enfileirado.');
+        Queue::assertPushed(RegisterBankSlipJob::class, 1);
+    }
+
+    public function test_generation_webhook_with_authentication_rejection_marks_registration_failed(): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'processing', 'operation_kind' => 'register', 'operation_status' => 'pending',
+            'request_snapshot' => ['identificacao' => 'PHASE2-001'], 'request_sent_at' => now()]);
+        $body = ['evento' => 'GERACAO', 'status' => ['codigo' => 9, 'mensagem' => 'Erro'],
+            'detalhes' => $this->invalidBankApiKeyResponse()['detalhes']];
+        $event = $this->observe($body, 'GERACAO', 'webhook');
+        $this->assertSame('processed', $event->status);
+        $this->assertSame('registration_failed', $this->slip->fresh()->status->value);
+        $this->assertStringContainsString('A chave de API fornecida é inválida', $this->slip->fresh()->last_error);
+        app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user,
+            'Chave da API bancária corrigida na conexão.');
+        Queue::assertPushed(RegisterBankSlipJob::class, 1);
+    }
+
+    #[DataProvider('authenticationRetryBlockers')]
+    public function test_authentication_error_does_not_allow_retry_with_registration_evidence_or_other_rejections(array $attributes): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'processing', 'operation_kind' => 'register', 'operation_status' => 'failed',
+            'provider_response_code' => '16', 'provider_payload' => $this->invalidBankApiKeyResponse(),
+            'request_snapshot' => ['identificacao' => 'PHASE2-001'], 'request_sent_at' => now(), ...$attributes]);
+        try {
+            app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user,
+                'Tentativa que deve ser bloqueada pela validação.');
+            $this->fail('Não deve reenviar uma cobrança com registro ou rejeição desconhecida.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('charge', $exception->errors());
+        }
+        Queue::assertNotPushed(RegisterBankSlipJob::class);
+    }
+
+    public static function authenticationRetryBlockers(): array
+    {
+        return [
+            'registro confirmado' => [['registered_at' => '2026-11-28 10:00:00']],
+            'id bancário' => [['provider_charge_id' => 'existing-charge']],
+            'operação bancária' => [['provider_operation_id' => 'existing-operation']],
+            'linha digitável' => [['digitable_line' => '123456']],
+            'pago' => [['status' => 'paid', 'paid_at' => '2026-11-28 10:00:00']],
+            'cancelamento' => [['operation_kind' => 'cancel']],
+            'revisão pendente' => [['status' => 'needs_review']],
+            'outro erro' => [['provider_payload' => ['sucesso' => false, 'codigo' => 16,
+                'detalhes' => [['codigo' => 'communication_error', 'mensagem' => 'Erro de comunicação']]]]],
+        ];
+    }
+
     public function test_registration_refused_for_low_value_can_be_removed_without_cancellation(): void
     {
         Queue::fake();
