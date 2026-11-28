@@ -6,6 +6,8 @@
     $isRecord = in_array($pageClass, [
         \App\Filament\Operation\Pages\ServiceOrders\ServiceOrderDetail::class,
         \App\Filament\Operation\Pages\Requisitions\RequisitionDetail::class,
+        \App\Filament\Operation\Resources\Equipments\Pages\CreateEquipment::class,
+        \App\Filament\Operation\Resources\Equipments\Pages\EditEquipment::class,
     ], true);
     $isRecord = $isRecord || (is_a($pageClass, \App\Filament\Operation\ModuleCreatePage::class, true) || is_a($pageClass, \App\Filament\Operation\ModuleEditPage::class, true) || $pageClass === \App\Filament\Operation\Resources\ProductionRequests\Pages\EditProductionRequest::class);
     $tenant = filament()->getTenant();

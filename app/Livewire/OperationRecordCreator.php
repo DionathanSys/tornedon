@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Enum\Equipment\Type as EquipmentType;
 use App\Enum\Requisition\Status;
 use App\Enum\ServiceOrder\Priority;
 use App\Enum\ServiceOrder\State;
@@ -12,6 +13,7 @@ use App\Filament\Operation\Pages\Requisitions\RequisitionDetail;
 use App\Filament\Operation\Pages\ServiceOrders\ServiceOrderDetail;
 use App\Models\Partner;
 use App\Services\Cnpj\CnpjConsultationService;
+use App\Services\Equipment\EquipmentService;
 use App\Services\Partner\CompanyPartnerCnpjImportService;
 use App\Services\Partner\PartnerService;
 use App\Services\Partner\QuickCreateCustomerPartnerService;
@@ -46,6 +48,14 @@ class OperationRecordCreator extends Component
 
     public array $customers = [];
 
+    public int|string|null $equipmentId = null;
+
+    public array $equipments = [];
+
+    public bool $showNewEquipment = false;
+
+    public array $newEquipment = [];
+
     public bool $showNewCustomer = false;
 
     public array $newCustomer = [];
@@ -61,6 +71,7 @@ class OperationRecordCreator extends Component
         $this->resetValidation();
         $this->kind = $kind;
         $this->customerId = null;
+        $this->resetEquipment();
         $this->showNewCustomer = false;
         $this->cnpjLookup = [];
         $this->newCustomer = ['name' => '', 'document_type' => 'cnpj', 'document_number' => '', 'state_tax_indicator' => '9', 'state_tax_id' => ''];
@@ -112,9 +123,82 @@ class OperationRecordCreator extends Component
         }
 
         $this->customerId = $record->partner_id;
+        $this->updatedCustomerId();
         $this->showNewCustomer = false;
         $this->searchCustomers();
         $this->success('Cliente cadastrado.');
+    }
+
+    public function updatedCustomerId(): void
+    {
+        $this->resetEquipment();
+        $this->searchEquipments();
+    }
+
+    private function resetEquipment(): void
+    {
+        $this->equipmentId = null;
+        $this->equipments = [];
+        $this->showNewEquipment = false;
+        $this->newEquipment = ['name' => '', 'type' => EquipmentType::OTHER->value, 'placa' => '', 'mark' => '', 'model' => '', 'serial_number' => ''];
+        $this->resetValidation(['equipmentId', 'newEquipment.name', 'newEquipment.type', 'newEquipment.placa', 'newEquipment.mark', 'newEquipment.model', 'newEquipment.serial_number']);
+    }
+
+    public function searchEquipments(string $search = ''): void
+    {
+        $this->authorizeModule($this->kind);
+        $tenant = Filament::getTenant();
+        abort_unless($tenant, 403);
+        $this->equipments = [];
+
+        if (! $this->customerQuery()->whereKey($this->customerId)->exists()) {
+            return;
+        }
+
+        $service = app(EquipmentService::class);
+        $options = $service->searchForSelect($search, $tenant->getKey(), (int) $this->customerId);
+
+        if ($this->equipmentId && $tenant->equipments()->where('owner_id', $this->customerId)->whereKey($this->equipmentId)->exists()) {
+            $options[$this->equipmentId] = $service->getLabelForSelect((int) $this->equipmentId);
+        }
+
+        $this->equipments = collect($options)->map(fn ($name, $id): array => ['id' => (int) $id, 'name' => $name])->values()->all();
+    }
+
+    public function createEquipment(): void
+    {
+        $this->authorizeModule($this->kind);
+        $tenant = Filament::getTenant();
+        abort_unless($tenant && OperationModules::allows('equipments'), 403);
+
+        $this->validate(['customerId' => ['required', 'integer']]);
+        if (! $this->customerQuery()->whereKey($this->customerId)->exists()) {
+            $this->addError('customerId', 'Selecione um cliente ativo desta empresa.');
+
+            return;
+        }
+
+        $data = $this->validate([
+            'newEquipment.name' => ['required', 'string', 'max:255'],
+            'newEquipment.type' => ['required', Rule::enum(EquipmentType::class)],
+            'newEquipment.placa' => [Rule::requiredIf(in_array($this->newEquipment['type'] ?? null, [EquipmentType::CAR->value, EquipmentType::TRUCK->value], true)), 'nullable', 'string', 'max:7'],
+            'newEquipment.mark' => ['nullable', 'string', 'max:255'],
+            'newEquipment.model' => ['nullable', 'string', 'max:255'],
+            'newEquipment.serial_number' => ['nullable', 'string', 'max:255'],
+        ])['newEquipment'];
+        $service = app(EquipmentService::class);
+        $record = $service->createForCompany($tenant, [...$data, 'owner_id' => $this->customerId, 'created_by' => Auth::id()]);
+
+        if (! $record) {
+            $this->addError('newEquipment.name', $service->getMessageUser());
+
+            return;
+        }
+
+        $this->resetEquipment();
+        $this->equipmentId = $record->getKey();
+        $this->searchEquipments();
+        $this->success('Equipamento cadastrado.');
     }
 
     public function lookupCnpj(): void
@@ -174,7 +258,11 @@ class OperationRecordCreator extends Component
             return;
         }
 
-        $data = ['customer_id' => $this->customerId, 'company_id' => $tenant->getKey()];
+        $this->validate([
+            'equipmentId' => ['nullable', 'integer', Rule::exists('equipments', 'id')->where('company_id', $tenant->getKey())->where('owner_id', $this->customerId)->whereNull('deleted_at')],
+        ]);
+
+        $data = ['customer_id' => $this->customerId, 'company_id' => $tenant->getKey(), 'equipment_id' => $this->equipmentId ?: null];
 
         if ($this->kind === 'service-order') {
             $service = app(ServiceOrderService::class);

@@ -2,39 +2,35 @@
 
 namespace App\Filament\Operation\Resources\Equipments\Pages;
 
+use App\Filament\Operation\Concerns\HasEquipmentForm;
+use App\Filament\Operation\Concerns\HasOperationFeedback;
 use App\Filament\Operation\Concerns\HasOperationResourcePage;
 use App\Filament\Operation\Resources\Equipments\EquipmentResource;
-use Filament\Facades\Filament;
-use Filament\Resources\Pages\CreateRecord;
-use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Auth;
+use Filament\Resources\Pages\Page;
 
-class CreateEquipment extends CreateRecord
+class CreateEquipment extends Page
 {
-    use HasOperationResourcePage;
+    use HasEquipmentForm, HasOperationFeedback, HasOperationResourcePage;
 
     protected static string $resource = EquipmentResource::class;
 
-    protected function mutateFormDataBeforeCreate(array $data): array
-    {
-        $data['company_id'] = Filament::getTenant()->getKey();
-        $data['created_by'] = Auth::id();
+    protected string $view = 'filament.operation.equipments.create';
 
-        return $data;
+    public function getTitle(): string
+    {
+        return 'Novo equipamento';
     }
 
-    protected function getCreatedNotificationTitle(): ?string
+    public function mount(): void
     {
-        return 'Equipamento cadastrado com sucesso';
+        abort_unless(EquipmentResource::canCreate(), 403);
+        $this->initializeEquipmentForm();
     }
 
-    protected function getRedirectUrl(): string
+    public function create(): void
     {
-        return $this->getResource()::getUrl('index');
-    }
-
-    protected function preserveFormDataWhenCreatingAnother(array $data): array
-    {
-        return Arr::only($data, ['owner_id']);
+        if ($record = $this->storeEquipment()) {
+            $this->redirect(EquipmentResource::getUrl('edit', ['record' => $record]), navigate: true);
+        }
     }
 }

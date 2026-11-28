@@ -104,7 +104,7 @@ class OperationPanelTest extends TestCase
             ->call('open', 'service-order')
             ->assertSet('showModal', true)
             ->assertSee('Nova ordem de serviço')
-            ->assertSee('modal-box', false)
+            ->assertSee('operation-bottom-sheet-panel', false)
             ->assertDontSee('Criar outro');
 
         $this->get(ServiceOrderQueue::getUrl(tenant: $company))
