@@ -203,7 +203,7 @@ class SefazDistributionDocumentsTable
             ])
             ->defaultSort('issued_at', 'desc')
             ->filtersLayout(FiltersLayout::Modal)
-            ->filtersFormColumns(['default' => 1, 'md' => 3])
+            ->filtersFormColumns(['default' => 1, 'md' => 2])
             ->filtersFormWidth(Width::FiveExtraLarge)
             ->filtersTriggerAction(fn (Action $action) => $action->slideOver(false))
             ->reorderableColumns()
