@@ -8,12 +8,15 @@ use App\Enum\SefazDistributionDocument\Status;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazDistributionDocumentRecordActions;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\PayableSummary;
 use App\Models\SefazDistributionDocument;
+use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\DeleteBulkAction;
+use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Enums\ColumnManagerLayout;
+use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
@@ -103,25 +106,28 @@ class SefazDistributionDocumentsTable
                     ->state(fn (SefazDistributionDocument $record): string => PayableSummary::status($record))
                     ->color(fn (string $state): string => match ($state) {
                         'Quitado' => 'success', 'Em aberto', 'Parcialmente pago' => 'warning', default => 'gray'
-                    }),
+                    })
+                    ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('financial_balance')->label('Saldo financeiro')->money('BRL')
-                    ->state(fn (SefazDistributionDocument $record): float => PayableSummary::balance($record)),
+                    ->state(fn (SefazDistributionDocument $record): float => PayableSummary::balance($record))
+                    ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('next_financial_due_date')->label('Próximo vencimento')->date('d/m/Y')->placeholder('-')
-                    ->state(fn (SefazDistributionDocument $record) => PayableSummary::nextDueDate($record)),
+                    ->state(fn (SefazDistributionDocument $record) => PayableSummary::nextDueDate($record))
+                    ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('partner_id')
                     ->label('Fornecedor')
                     ->badge()
                     ->formatStateUsing(fn ($state, SefazDistributionDocument $record): string => $record->partner?->name ? 'Vinculado' : 'Pendente')
                     ->color(fn ($state, SefazDistributionDocument $record): string => $record->partner?->name ? 'success' : 'warning')
-                    ->toggleable(isToggledHiddenByDefault: false),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('last_seen_at')
                     ->label('Última detecção')
                     ->dateTime('d/m/Y H:i')
                     ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: false),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('last_action')
                     ->label('Última ação')
-                    ->toggleable(isToggledHiddenByDefault: false)
+                    ->toggleable(isToggledHiddenByDefault: true)
                     ->placeholder('-'),
             ])
             ->filters([
@@ -134,6 +140,7 @@ class SefazDistributionDocumentsTable
                         $status->value => $status->description(),
                     ])->all()),
                 SelectFilter::make('manifestation_status')
+                    ->label('Manifestação')
                     ->options(collect(ManifestationStatus::cases())->mapWithKeys(fn (ManifestationStatus $status) => [
                         $status->value => $status->description(),
                     ])->all()),
@@ -194,11 +201,17 @@ class SefazDistributionDocumentsTable
                 DeleteBulkAction::make()
                     ->label('Excluir notas'),
             ])
-            ->defaultSort('last_seen_at', 'desc')
+            ->defaultSort('issued_at', 'desc')
+            ->filtersLayout(FiltersLayout::Modal)
+            ->filtersFormColumns(['default' => 1, 'md' => 3])
+            ->filtersFormWidth(Width::FiveExtraLarge)
+            ->filtersTriggerAction(fn (Action $action) => $action->slideOver(false))
             ->reorderableColumns()
             ->persistFiltersInSession()
             ->persistSearchInSession()
             ->columnManagerLayout(ColumnManagerLayout::Modal)
-            ->columnManagerColumns(2);
+            ->columnManagerColumns(['default' => 1, 'md' => 3])
+            ->columnManagerWidth(Width::FiveExtraLarge)
+            ->columnManagerTriggerAction(fn (Action $action) => $action->slideOver(false));
     }
 }
