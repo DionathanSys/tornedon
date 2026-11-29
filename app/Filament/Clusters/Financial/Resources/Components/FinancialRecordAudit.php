@@ -18,6 +18,8 @@ final class FinancialRecordAudit
     public static function authorship(): Section
     {
         return Section::make('Autoria')->columns(4)->columnSpanFull()
+            ->collapsible()
+            ->collapsed()
             ->headerActions([self::historyAction()])
             ->schema([
                 TextEntry::make('created_by_name')->label('Criado por')
