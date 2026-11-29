@@ -11,6 +11,8 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 
 final class InstallmentEditForm
@@ -30,11 +32,14 @@ final class InstallmentEditForm
                         ->placeholder('Usar forma da conta de origem')
                         ->native(false)
                         ->searchable()
+                        ->live()
+                        ->afterStateUpdated(fn (Set $set) => $set('bank_slip_code', null))
                         ->helperText('A alteração se aplica somente a esta parcela.')
                         ->columnSpanFull(),
                     TextInput::make('bank_slip_code')
                         ->label('Linha digitável / código de barras')
-                        ->visible($scope === 'payable')
+                        ->visible(fn (Get $get): bool => $scope === 'payable' && $get('payment_method') === Method::BANK_SLIP->value)
+                        ->dehydratedWhenHidden($scope === 'payable')
                         ->stripCharacters([' ', '.', '-'])
                         ->regex('/\A(?:[0-9]{44}|[0-9]{47}|[0-9]{48})\z/')
                         ->validationMessages(['regex' => 'Informe 44, 47 ou 48 dígitos.'])

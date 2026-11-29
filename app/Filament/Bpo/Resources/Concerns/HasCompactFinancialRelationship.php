@@ -38,7 +38,7 @@ trait HasCompactFinancialRelationship
                     'register_payment', 'edit_payment' => 'settle',
                     'delete_payment' => 'reverse',
                     'ignore_financial', 'restore_consideration' => 'change_status_without_movement',
-                    'copy_pix_payment_link', 'open_pix_payment_link' => 'view',
+                    'copy_pix_payment_link', 'open_pix_payment_link', 'copy_bank_slip_code' => 'view',
                     default => 'update',
                 };
                 $action->authorize(fn () => app(CompanyAuthorization::class)->allowsRecord(Filament::auth()->user(), Filament::getTenant(),

@@ -33,6 +33,7 @@ use Filament\Actions\Action;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Enums\RecordActionsPosition;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -257,6 +258,39 @@ class FinancialTitleWorkspaceTest extends TestCase
         $this->assertSame(40.0, (float) $first->fresh()->{$amountColumn});
         $this->assertSame(0.0, (float) $second->fresh()->{$amountColumn});
         $this->assertDatabaseCount('cash_movements', 1);
+    }
+
+    public function test_payable_installment_bank_slip_actions_and_reactive_editing(): void
+    {
+        $title = $this->title();
+        [$first, $second] = $title->installments()->orderBy('sequence_number')->get()->all();
+        $code = str_repeat('1', 47);
+        $first->update(['payment_method' => 'boleto', 'bank_slip_code' => $code]);
+        $this->authenticate();
+
+        $page = Livewire::test(PayableInstallments::class, ['ownerRecord' => $title, 'pageClass' => ViewPayable::class])
+            ->assertActionVisible(TestAction::make('copy_bank_slip_code')->table($first))
+            ->assertActionHidden(TestAction::make('copy_bank_slip_code')->table($second));
+        $this->assertNull($page->instance()->getTable()->getColumn('bank_slip_code'));
+        $this->assertSame(RecordActionsPosition::BeforeColumns, $page->instance()->getTable()->getRecordActionsPosition());
+
+        $page->mountAction(TestAction::make('edit_installment')->table($first))
+            ->assertSet('mountedActions.0.data.bank_slip_code', $code);
+        $this->assertStringContainsString('Linha digitável / código de barras', $page->getMountedActionModalHtml());
+
+        $page->set('mountedActions.0.data.payment_method', 'pix')
+            ->assertSet('mountedActions.0.data.bank_slip_code', null);
+        $this->assertStringNotContainsString('Linha digitável / código de barras', $page->getMountedActionModalHtml());
+
+        $page->set('mountedActions.0.data.payment_method', 'boleto')
+            ->assertSet('mountedActions.0.data.bank_slip_code', null);
+        $this->assertStringContainsString('Linha digitável / código de barras', $page->getMountedActionModalHtml());
+
+        $page->set('mountedActions.0.data.bank_slip_code', $code)
+            ->set('mountedActions.0.data.payment_method', 'pix')
+            ->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('pix', $first->fresh()->payment_method->value);
+        $this->assertNull($first->fresh()->bank_slip_code);
     }
 
     #[DataProvider('paymentTypes')]
