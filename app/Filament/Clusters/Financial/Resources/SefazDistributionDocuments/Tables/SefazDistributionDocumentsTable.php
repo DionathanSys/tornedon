@@ -212,6 +212,9 @@ class SefazDistributionDocumentsTable
             ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->columnManagerColumns(['default' => 1, 'md' => 3])
             ->columnManagerWidth(Width::FiveExtraLarge)
-            ->columnManagerTriggerAction(fn (Action $action) => $action->slideOver(false));
+            ->columnManagerTriggerAction(fn (Action $action) => $action
+                ->slideOver(false)
+                ->extraModalWindowAttributes(['class' => 'dfe-column-manager-modal'])
+                ->modalContentFooter(view('filament.tables.dfe-column-manager-styles')));
     }
 }
