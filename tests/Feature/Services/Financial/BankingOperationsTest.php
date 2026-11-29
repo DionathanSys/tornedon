@@ -48,6 +48,7 @@ use App\Services\Financial\Pix\PixProviderRegistry;
 use App\Services\Financial\Pix\Providers\IntegraBancosPixClientInterface;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -980,6 +981,52 @@ class BankingOperationsTest extends TestCase
             ->callTableAction('retry_registration', $this->slip, ['reason' => 'Chave da API bancária corrigida na conexão.'])
             ->assertHasNoTableActionErrors()->assertNotified('Registro do boleto enfileirado.');
         Queue::assertPushed(RegisterBankSlipJob::class, 1);
+    }
+
+    public function test_identical_query_rejection_after_registration_retry_updates_the_new_attempt(): void
+    {
+        Queue::fake();
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('generate')->twice()->andReturn([
+            'sucesso' => true, 'codigo' => 4, 'mensagem' => 'Aguarde o processamento da cobrança.',
+        ]);
+        $client->shouldReceive('query')->times(3)->andReturn($this->invalidBankApiKeyResponse());
+        app()->instance(IntegraBancosClientInterface::class, $client);
+        $registry = app(BankSlipProviderRegistry::class);
+
+        (new RegisterBankSlipJob($this->slip->id))->handle($registry);
+        (new QueryBankSlipJob($this->slip->id))->handle($registry);
+        $firstAttempt = $this->slip->fresh()->operation_attempt_id;
+        $this->assertSame('registration_failed', $this->slip->fresh()->status->value);
+
+        app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user,
+            'Nova tentativa após revisão da chave bancária.');
+        (new RegisterBankSlipJob($this->slip->id))->handle($registry);
+        // handle() is called directly here; release the unique lock as the queue worker does.
+        app(UniqueLock::class)->release(new RegisterBankSlipJob($this->slip->id));
+        $this->assertNotSame($firstAttempt, $this->slip->fresh()->operation_attempt_id);
+        $this->assertSame('processing', $this->slip->fresh()->status->value);
+        $this->assertSame('4', $this->slip->fresh()->provider_response_code);
+
+        (new QueryBankSlipJob($this->slip->id))->handle($registry);
+        $charge = $this->slip->fresh();
+        $this->assertSame('registration_failed', $charge->status->value);
+        $this->assertSame('failed', $charge->operation_status);
+        $this->assertSame('16', $charge->provider_response_code);
+        $this->assertSame($this->invalidBankApiKeyResponse(), $charge->provider_payload);
+        $this->assertStringContainsString('A chave de API fornecida é inválida', $charge->last_error);
+
+        // Identical observations in the same attempt remain deduplicated.
+        (new QueryBankSlipJob($this->slip->id))->handle($registry);
+        $events = BankingEvent::where('bank_slip_id', $charge->id)->where('source', 'query')->orderBy('id')->get();
+        $this->assertCount(2, $events);
+        $this->assertSame(1, $events[0]->deliveries);
+        $this->assertSame(2, $events[1]->deliveries);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+        Livewire::test(ListBankSlips::class)
+            ->callTableAction('retry_registration', $charge, ['reason' => 'Chave bancária corrigida após a segunda rejeição.'])
+            ->assertHasNoTableActionErrors()->assertNotified('Registro do boleto enfileirado.');
+        Queue::assertPushed(RegisterBankSlipJob::class, 2);
     }
 
     public function test_generation_webhook_with_authentication_rejection_marks_registration_failed(): void

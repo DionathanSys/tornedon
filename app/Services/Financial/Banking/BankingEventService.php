@@ -30,7 +30,9 @@ final class BankingEventService
 
     public function record(BankSlip|PixCharge $charge, array $payload, string $operation, string $source): BankingEvent
     {
-        if (in_array($source, ['request', 'intent'], true)) {
+        // A retry may receive exactly the same query response as an older attempt.
+        // Deduplicate within the attempt, so the new observation is still applied.
+        if (in_array($source, ['request', 'intent', 'query'], true)) {
             $payload['request_attempt_id'] = $charge->fresh()->operation_attempt_id;
         }
         $identity = [$charge::class, $charge->id, $operation, $source, $this->canonical($payload)];
