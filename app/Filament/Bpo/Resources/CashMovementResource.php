@@ -6,6 +6,7 @@ use App\Filament\Bpo\Resources\CashMovements\Actions\MovementActions;
 use App\Filament\Bpo\Resources\CashMovements\Pages;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Schemas\CashMovementForm;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Tables\CashMovementsTable;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Schemas\Schema;
@@ -27,7 +28,7 @@ class CashMovementResource extends \App\Filament\Clusters\Financial\Resources\Ca
     {
         $table = CashMovementsTable::configure($table);
 
-        return $table->recordActions([ActionGroup::make(MovementActions::records())->label('Ações')->icon('heroicon-o-bars-3')], RecordActionsPosition::BeforeColumns)
+        return $table->recordActions([ActionGroup::make([...MovementActions::records(), FinancialRecordAudit::historyAction()])->label('Ações')->icon('heroicon-o-bars-3')], RecordActionsPosition::BeforeColumns)
             ->toolbarActions(MovementActions::toolbar())
             ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->columnManagerColumns(['default' => 1, 'md' => 3])

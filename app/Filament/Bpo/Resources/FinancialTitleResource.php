@@ -8,6 +8,7 @@ use App\Filament\Clusters\Financial\Resources\AccountPayables\Tables\AccountPaya
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\Schemas\AccountReceivableForm;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\Tables\AccountReceivablesTable;
 use App\Filament\Clusters\Financial\Resources\Components\AccountSummary;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Services\AccountPayable\AccountPayableService;
 use App\Services\AccountReceivable\AccountReceivableService;
 use Filament\Actions\ActionGroup;
@@ -63,6 +64,7 @@ abstract class FinancialTitleResource extends Resource
                 FinancialTitleActions::ignore(),
                 FinancialTitleActions::ignore(true),
                 FinancialTitleActions::delete(static::class),
+                FinancialRecordAudit::historyAction(),
             ])->label('Ações')->icon('heroicon-o-ellipsis-vertical'),
         ])->toolbarActions([])->bulkActions([FinancialTitleActions::deleteBulk(static::class)])
             ->recordUrl(fn ($record) => static::getUrl('view', ['record' => $record]))->defaultSort('due_date')->defaultPaginationPageOption(15)->paginated([15, 30, 50]);

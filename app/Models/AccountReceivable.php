@@ -7,6 +7,7 @@ use App\Enum\AccountReceivable\Status;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Models\Concerns\HasAttachments;
 use App\Models\Concerns\ProtectsFinancialHistory;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use App\Services\Invoice\InvoiceFinancialLinkService;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -18,6 +19,7 @@ class AccountReceivable extends Model
 {
     use HasAttachments;
     use ProtectsFinancialHistory;
+    use TracksFinancialAuthorship;
 
     protected static function booted(): void
     {

@@ -5,10 +5,15 @@ namespace App\Filament\Clusters\Settings\Resources\AuditEntries\Tables;
 use App\Enum\Audit\AuditSource;
 use App\Filament\Clusters\Settings\Resources\AuditEntries\Schemas\AuditEntryInfolist;
 use App\Models\AccountPayable;
+use App\Models\AccountPayableInstallment;
+use App\Models\AccountPayableInstallmentPayment;
 use App\Models\AccountReceivable;
+use App\Models\AccountReceivableInstallment;
+use App\Models\AccountReceivableInstallmentPayment;
 use App\Models\AuditEntry;
 use App\Models\BankStatementImport;
 use App\Models\CashMovement;
+use App\Models\FinancialAccount;
 use App\Models\FiscalDocument;
 use App\Models\Invoice;
 use Filament\Actions\Action;
@@ -150,6 +155,11 @@ class AuditEntriesTable
             BankStatementImport::class => 'Importação de Extrato',
             AccountPayable::class => 'Conta a Pagar',
             AccountReceivable::class => 'Conta a Receber',
+            AccountPayableInstallment::class => 'Parcela a Pagar',
+            AccountReceivableInstallment::class => 'Parcela a Receber',
+            AccountPayableInstallmentPayment::class => 'Pagamento',
+            AccountReceivableInstallmentPayment::class => 'Recebimento',
+            FinancialAccount::class => 'Conta Financeira',
         ];
     }
 

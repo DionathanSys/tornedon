@@ -41,6 +41,7 @@ final class AccountSummary
                 TextEntry::make('open_balance')->label('Saldo considerado')->state(fn ($record) => $record->installments()->considered()->where('status', '!=', 'cancelled')->get()->sum('balance_amount'))->money('BRL'),
                 TextEntry::make('next_due')->label('Próximo vencimento em aberto')->state(fn ($record) => $record->installments()->open()->min('due_date'))->date('d/m/Y')->placeholder('-'),
             ]),
+            FinancialRecordAudit::authorship(),
         ]);
     }
 }

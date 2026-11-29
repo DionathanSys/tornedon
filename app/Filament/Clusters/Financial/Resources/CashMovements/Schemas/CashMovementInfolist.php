@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Financial\Resources\CashMovements\Schemas;
 
 use App\Filament\Clusters\Financial\Resources\CashMovements\Support\MovementHistory;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Models\CashMovement;
 use Filament\Infolists\Components\RepeatableEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -26,6 +27,7 @@ final class CashMovementInfolist
                 TextEntry::make('notes')->label('Observações')->placeholder('Sem observações')->columnSpanFull(),
             ]),
             self::history(),
+            FinancialRecordAudit::authorship(),
         ]);
     }
 

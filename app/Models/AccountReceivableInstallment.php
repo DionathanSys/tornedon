@@ -8,6 +8,7 @@ use App\Models\Concerns\HasFinancialConsideration;
 use App\Models\Concerns\HasInstallmentPaymentMethod;
 use App\Models\Concerns\ProtectsFinancialHistory;
 use App\Models\Concerns\SkipsGeneratedColumns;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -19,6 +20,7 @@ class AccountReceivableInstallment extends Model
     use HasInstallmentPaymentMethod;
     use ProtectsFinancialHistory;
     use SkipsGeneratedColumns;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'account_receivable_id',

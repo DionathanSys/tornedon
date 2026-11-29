@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Financial\Resources\Invoices\RelationManagers;
 
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\DeletePaymentAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\EditPaymentAction;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Models\AccountReceivableInstallmentPayment;
 use BackedEnum;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -92,6 +93,7 @@ class PaymentsRelationManager extends RelationManager
             ])
             ->toolbarActions([])
             ->emptyStateHeading('Nenhum recebimento registrado')
-            ->emptyStateDescription('Os recebimentos das parcelas desta fatura aparecerao aqui.');
+            ->emptyStateDescription('Os recebimentos das parcelas desta fatura aparecerao aqui.')
+            ->tap(fn (Table $table) => FinancialRecordAudit::configure($table));
     }
 }

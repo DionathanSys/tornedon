@@ -2,6 +2,7 @@
 
 namespace App\Filament\Clusters\Financial\Resources\FinancialAccounts\Tables;
 
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -68,6 +69,7 @@ class FinancialAccountsTable
                     ->icon(Heroicon::Plus)
                     ->size(Size::Small),
             ])
-            ->defaultSort('name');
+            ->defaultSort('name')
+            ->tap(fn (Table $table) => FinancialRecordAudit::configure($table));
     }
 }

@@ -116,7 +116,9 @@ class FinancialTitleWorkspaceTest extends TestCase
         $receivable = $this->title(false);
         $this->authenticate();
         foreach ([[$payable, ListPayables::class], [$receivable, ListReceivables::class]] as [$record, $page]) {
-            Livewire::test($page)->callAction(TestAction::make('ignore_financial')->table($record), data: ['reason' => 'Título desconsiderado para revisão'])->assertHasNoActionErrors();
+            Livewire::test($page)->assertActionExists(TestAction::make('financial_history')->table($record))
+                ->assertTableColumnExists('created_by_name')->assertTableColumnExists('updated_by_name')
+                ->callAction(TestAction::make('ignore_financial')->table($record), data: ['reason' => 'Título desconsiderado para revisão'])->assertHasNoActionErrors();
             $this->assertSame(2, $record->installments()->whereNotNull('ignored_at')->count());
             Livewire::test($page)->set('activeTab', 'ignored')->callAction(TestAction::make('restore_consideration')->table($record), data: ['reason' => 'Revisão concluída para considerar novamente'])->assertHasNoActionErrors();
             $this->assertSame(0, $record->installments()->whereNotNull('ignored_at')->count());
@@ -129,7 +131,7 @@ class FinancialTitleWorkspaceTest extends TestCase
     {
         $own = $this->title();
         $other = $this->title();
-        $other->update(['created_by' => $this->owner->id]);
+        DB::table($other->getTable())->where('id', $other->id)->update(['created_by' => $this->owner->id]);
         $role = $this->teams->saveRole($this->owner, $this->company, ['name' => 'Exclusão própria', 'panels' => ['bpo'], 'permissions' => ['account_payables.view' => 'company', 'account_payables.delete' => 'own']]);
         $this->teams->assign($this->owner, $this->company, $this->user, [$role->id], $this->engagementId);
         $this->authenticate();
@@ -325,7 +327,7 @@ class FinancialTitleWorkspaceTest extends TestCase
     {
         $own = $this->title($payable);
         $other = $this->title($payable);
-        $other->update(['created_by' => $this->owner->id]);
+        DB::table($other->getTable())->where('id', $other->id)->update(['created_by' => $this->owner->id]);
         $module = $payable ? 'account_payables' : 'account_receivables';
         $role = $this->teams->saveRole($this->owner, $this->company, ['name' => 'Contas próprias', 'panels' => ['bpo'], 'permissions' => [$module.'.view' => 'own']]);
         $this->teams->assign($this->owner, $this->company, $this->user, [$role->id], $this->engagementId);
@@ -543,7 +545,7 @@ class FinancialTitleWorkspaceTest extends TestCase
         $page = Livewire::test($payable ? PayablePayments::class : ReceivablePayments::class, ['ownerRecord' => $record, 'pageClass' => $payable ? ViewPayable::class : ViewReceivable::class]);
         $group = $page->instance()->getTable()->getRecordActions()[0];
         $this->assertSame(Heroicon::Bars3, $group->getIcon());
-        $this->assertCount(2, $group->getActions());
+        $this->assertCount(3, $group->getActions());
         foreach ($group->getActions() as $action) {
             $this->assertInstanceOf(Action::class, $action);
         }

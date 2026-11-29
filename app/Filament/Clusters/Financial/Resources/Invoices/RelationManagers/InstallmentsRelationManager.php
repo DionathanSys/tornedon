@@ -8,6 +8,7 @@ use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManager
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\IssueBankSlipAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\IssuePixChargeAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\RegisterInstallmentPaymentAction;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Filament\Support\Actions\PixPaymentLinkAction;
 use App\Jobs\QueryBankSlipJob;
 use App\Models\AccountReceivableInstallment;
@@ -202,6 +203,7 @@ class InstallmentsRelationManager extends RelationManager
                     }),
             ])->icon(Heroicon::Bars3)->tooltip('Ações da parcela'), position: RecordActionsPosition::BeforeColumns)
             ->toolbarActions([])
-            ->emptyStateHeading('Sem registros');
+            ->emptyStateHeading('Sem registros')
+            ->tap(fn (Table $table) => FinancialRecordAudit::configure($table));
     }
 }

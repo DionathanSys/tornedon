@@ -3,12 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasGroupedFinancialEffect;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AccountPayableInstallmentPayment extends Model
 {
     use HasGroupedFinancialEffect;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'account_payable_installment_id',

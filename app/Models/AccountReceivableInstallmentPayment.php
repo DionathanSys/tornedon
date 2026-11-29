@@ -4,12 +4,14 @@ namespace App\Models;
 
 use App\Casts\MoneyCast;
 use App\Models\Concerns\HasGroupedFinancialEffect;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AccountReceivableInstallmentPayment extends Model
 {
     use HasGroupedFinancialEffect;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'account_receivable_installment_id',

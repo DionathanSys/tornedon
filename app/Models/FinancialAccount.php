@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\MoneyCast;
 use App\Enum\Financial\FinancialAccountType;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use App\Support\Financial\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class FinancialAccount extends Model
 {
     use SoftDeletes;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'company_id',
@@ -58,7 +60,7 @@ class FinancialAccount extends Model
                 ->where('company_id', $account->company_id)
                 ->whereKeyNot($account->getKey())
                 ->where('is_default', true)
-                ->update(['is_default' => false]);
+                ->each(fn (self $other) => $other->update(['is_default' => false]));
         });
     }
 

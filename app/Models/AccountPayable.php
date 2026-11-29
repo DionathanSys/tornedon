@@ -7,6 +7,7 @@ use App\Enum\AccountPayable\Status;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Models\Concerns\HasAttachments;
 use App\Models\Concerns\ProtectsFinancialHistory;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -18,6 +19,7 @@ class AccountPayable extends Model
 {
     use HasAttachments;
     use ProtectsFinancialHistory;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'supplier_id',

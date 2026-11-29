@@ -7,6 +7,7 @@ use App\Filament\Clusters\Financial\Actions\RefreshChartAccountFromCategoryBulkA
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\CreateTransferAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\EditTransferAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\ReverseTransferAction;
+use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Models\CashMovement;
 use App\Models\FinancialCategory;
 use App\Services\Financial\CashMovementService;
@@ -206,7 +207,8 @@ class CashMovementsTable
                 RefreshChartAccountFromCategoryBulkAction::make(),
             ])
             ->defaultSort('transaction_date', 'desc')
-            ->emptyStateHeading('Nenhum movimento financeiro encontrado');
+            ->emptyStateHeading('Nenhum movimento financeiro encontrado')
+            ->tap(fn (Table $table) => FinancialRecordAudit::configure($table));
     }
 
     private static function categoryLabel(CashMovement $record): ?string

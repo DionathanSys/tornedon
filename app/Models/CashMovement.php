@@ -6,6 +6,7 @@ use App\Casts\MoneyCast;
 use App\Enum\Financial\CashMovementDirection;
 use App\Models\Concerns\HasAttachments;
 use App\Models\Concerns\HasGroupedFinancialEffect;
+use App\Models\Concerns\TracksFinancialAuthorship;
 use App\Support\Financial\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -19,6 +20,7 @@ class CashMovement extends Model
 {
     use HasAttachments;
     use HasGroupedFinancialEffect;
+    use TracksFinancialAuthorship;
 
     protected $fillable = [
         'company_id',

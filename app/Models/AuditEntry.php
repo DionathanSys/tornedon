@@ -103,6 +103,11 @@ class AuditEntry extends Model
             BankStatementImport::class => 'Importação de Extrato',
             AccountPayable::class => 'Conta a Pagar',
             AccountReceivable::class => 'Conta a Receber',
+            AccountPayableInstallment::class => 'Parcela a Pagar',
+            AccountReceivableInstallment::class => 'Parcela a Receber',
+            AccountPayableInstallmentPayment::class => 'Pagamento',
+            AccountReceivableInstallmentPayment::class => 'Recebimento',
+            FinancialAccount::class => 'Conta Financeira',
             default => Str::headline(class_basename((string) $type)),
         };
     }

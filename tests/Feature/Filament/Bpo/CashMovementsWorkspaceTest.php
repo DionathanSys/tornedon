@@ -257,6 +257,8 @@ class CashMovementsWorkspaceTest extends TestCase
         $this->authenticate();
         $this->get(CashMovementResource::getUrl('index', panel: 'bpo', tenant: $this->company))->assertOk();
         Livewire::test(ListMovements::class)->assertCanSeeTableRecords([$movement, $transfer])->assertCanNotSeeTableRecords([$foreign])
+            ->assertActionExists(TestAction::make('financial_history')->table($movement))
+            ->assertTableColumnExists('created_by_name')->assertTableColumnExists('updated_by_name')
             ->assertTableColumnExists('origin_label')->assertTableColumnExists('tracking_label')->assertTableColumnExists('statement_lines_exists')
             ->filterTable('direction', 'inflow')->assertCanSeeTableRecords([$movement])->assertCanNotSeeTableRecords([$transfer])
             ->resetTableFilters()->searchTable('Transferências')->assertCanSeeTableRecords([$movement, $transfer]);
@@ -358,6 +360,8 @@ class CashMovementsWorkspaceTest extends TestCase
     {
         $service = app(AccountReceivableService::class);
         $title = $service->create(['company_id' => $this->company->id, 'manual_counterparty_name' => 'Cliente do recebimento', 'description' => 'Recebível da operação', 'due_date' => today()->toDateString(), 'due_amount' => 300, 'installment_count' => 1], $this->user->id);
+        $category = FinancialCategory::create(['company_id' => $this->company->id, 'name' => 'Recebimentos', 'allow_receivable' => true, 'allow_cash_movement' => true, 'is_active' => true]);
+        $title->installments()->first()->update(['financial_category_id' => $category->id]);
         $payment = $service->registerInstallmentPayment($title->installments()->first(), 100, today()->toDateString(), ['financial_account_id' => $this->source->id, 'user_id' => $this->user->id]);
         $this->assertNotNull($payment, $service->getMessageUser());
         $movement = CashMovement::where('origin_id', $payment->id)->where('origin_type', $payment::class)->sole();
@@ -394,7 +398,7 @@ class CashMovementsWorkspaceTest extends TestCase
     public function test_own_update_scope_requires_access_to_both_sides_of_the_transfer(): void
     {
         $transfer = $this->transfer();
-        $transfer->transferCounterpart()->update(['created_by' => $this->owner->id]);
+        DB::table('cash_movements')->where('id', $transfer->transferCounterpart()->id)->update(['created_by' => $this->owner->id]);
         $permissions = PermissionCatalog::templates()['Financeiro'];
         $permissions['cash_movements.update'] = 'own';
         $permissions['cash_movements.reverse'] = 'own';
@@ -408,7 +412,7 @@ class CashMovementsWorkspaceTest extends TestCase
     {
         $transfer = $this->transfer();
         $otherSide = $transfer->transferCounterpart();
-        $otherSide->update(['created_by' => $this->owner->id]);
+        DB::table('cash_movements')->where('id', $otherSide->id)->update(['created_by' => $this->owner->id]);
         $permissions = PermissionCatalog::templates()['Financeiro'];
         $permissions['cash_movements.view'] = 'own';
         $this->permissions($permissions);

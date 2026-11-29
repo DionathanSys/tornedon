@@ -11,6 +11,8 @@ final class FinancialTableColumns
 {
     public static function configure(Table $table): Table
     {
+        FinancialRecordAudit::configure($table);
+
         foreach ($table->getColumns() as $column) {
             if (! $column->isToggleable()) {
                 $column->toggleable();
