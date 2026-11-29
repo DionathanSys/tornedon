@@ -13,7 +13,7 @@ use App\Models\User;
 use App\Services\Access\CompanyTeamService;
 use App\Services\Access\PermissionCatalog;
 use App\Services\AccountReceivable\AccountReceivableService;
-use App\Services\AccountReceivable\BulkRegisterReceivablePaymentsService;
+use App\Services\Financial\BulkRegisterInstallmentPaymentsService;
 use App\Support\Financial\Money;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
@@ -114,6 +114,11 @@ class BulkReceivablePaymentsTest extends TestCase
             ->selectTableRecords($installments->modelKeys())
             ->mountAction(TestAction::make('register_bulk_receivable_payments')->table()->bulk());
         $page->assertSet('mountedActions.0.data.use_due_date', true);
+        $action = $page->instance()->getTable()->getBulkAction('register_bulk_receivable_payments');
+        $this->assertSame('Ações', $action->getGroup()->getLabel());
+        $this->assertSame('Registrar recebimentos em massa', $action->getLabel());
+        $this->assertNotEmpty($action->getTooltip());
+        $page->assertSet('mountedActions.0.data.payment_date', today()->format('d/m/Y'));
         $this->assertStringContainsString('Usar Dt. Vencimento como Dt de Recebimento?', $page->getMountedActionModalHtml());
         $page->setActionData([
             'use_due_date' => true,
@@ -148,7 +153,7 @@ class BulkReceivablePaymentsTest extends TestCase
             ->selectTableRecords($installments->modelKeys())
             ->callAction(TestAction::make('register_bulk_receivable_payments')->table()->bulk(), data: [
                 'use_due_date' => false,
-                'payment_date' => '2026-11-20',
+                'payment_date' => '20/11/2026',
                 'financial_account_id' => $this->bank->id,
             ])->assertHasNoActionErrors();
 
@@ -179,6 +184,23 @@ class BulkReceivablePaymentsTest extends TestCase
         );
     }
 
+    public function test_manual_receipt_rejects_a_date_range_instead_of_a_single_brazilian_date(): void
+    {
+        [, , $installments] = $this->account();
+        $this->authenticate();
+
+        Livewire::test(ListAccountReceivableInstallments::class)
+            ->selectTableRecords($installments->modelKeys())
+            ->callAction(TestAction::make('register_bulk_receivable_payments')->table()->bulk(), data: [
+                'use_due_date' => false,
+                'payment_date' => '20/11/2026 - 21/11/2026',
+                'financial_account_id' => $this->bank->id,
+            ])->assertHasActionErrors(['payment_date']);
+
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
     public function test_bpo_bulk_receipt_is_hidden_without_settle_permission(): void
     {
         $this->authorizeBpo(['account_receivables.view' => 'company']);
@@ -195,7 +217,7 @@ class BulkReceivablePaymentsTest extends TestCase
         $this->authenticate();
 
         try {
-            app(BulkRegisterReceivablePaymentsService::class)->register(
+            app(BulkRegisterInstallmentPaymentsService::class)->register(
                 $installments->fresh(),
                 $this->company,
                 $this->user,

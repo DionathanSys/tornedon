@@ -1,14 +1,14 @@
 <?php
 
-namespace App\Filament\Clusters\Financial\Resources\AccountReceivableInstallments\Actions;
+namespace App\Filament\Clusters\Financial\Actions;
 
 use App\Filament\Clusters\Financial\Resources\Components\SelectFinancialCategory;
 use App\Models\FinancialAccount;
-use App\Services\AccountReceivable\BulkRegisterReceivablePaymentsService;
+use App\Services\Financial\BulkRegisterInstallmentPaymentsService;
 use App\Support\Financial\Money;
+use Carbon\Carbon;
 use Filament\Actions\BulkAction;
 use Filament\Facades\Filament;
-use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
@@ -18,25 +18,27 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
+use Malzariey\FilamentDaterangepickerFilter\Fields\DateRangePicker;
 
-final class BulkRegisterReceivablePaymentsAction
+final class BulkRegisterInstallmentPaymentsAction
 {
-    public static function make(): BulkAction
+    public static function make(bool $payable = false): BulkAction
     {
-        return BulkAction::make('register_bulk_receivable_payments')
-            ->label('Registrar recebimentos em massa')
+        return BulkAction::make($payable ? 'register_bulk_payable_payments' : 'register_bulk_receivable_payments')
+            ->label($payable ? 'Registrar pagamentos em massa' : 'Registrar recebimentos em massa')
+            ->tooltip($payable ? 'Quitar o saldo das contas a pagar selecionadas' : 'Quitar o saldo das contas a receber selecionadas')
             ->icon('heroicon-o-currency-dollar')
             ->color('success')
             ->authorize(function (Component $livewire): bool {
                 return ! method_exists($livewire, 'canOperateTitle') || $livewire->canOperateTitle('settle');
             })
             ->deselectRecordsAfterCompletion()
-            ->modalHeading('Recebimentos em massa')
+            ->modalHeading($payable ? 'Pagamentos em massa' : 'Recebimentos em massa')
             ->modalDescription('Será quitado o saldo integral das parcelas disponíveis, sem juros, multa ou desconto.')
             ->modalWidth('3xl')
-            ->schema(function (Schema $schema, BulkAction $action): Schema {
+            ->schema(function (Schema $schema, BulkAction $action) use ($payable): Schema {
                 $records = $action->getSelectedRecords();
-                $needsCategory = $records->contains(fn ($record): bool => ! $record->financial_category_id);
+                $needsCategory = ! $payable && $records->contains(fn ($record): bool => ! $record->financial_category_id);
                 $summary = sprintf(
                     '%d parcela(s) — total em aberto: %s',
                     $records->count(),
@@ -51,18 +53,23 @@ final class BulkRegisterReceivablePaymentsAction
                             ->state($summary)
                             ->columnSpanFull(),
                         Toggle::make('use_due_date')
-                            ->label('Usar Dt. Vencimento como Dt de Recebimento?')
+                            ->label($payable ? 'Usar Dt. Vencimento como Dt de Pagamento?' : 'Usar Dt. Vencimento como Dt de Recebimento?')
                             ->default(true)
                             ->live()
                             ->inline(false)
                             ->columnSpanFull(),
-                        DatePicker::make('payment_date')
-                            ->label('Data do recebimento')
-                            ->default(today())
+                        DateRangePicker::make('payment_date')
+                            ->label($payable ? 'Data do pagamento' : 'Data do recebimento')
+                            ->singleCalendar()
+                            ->disableRanges()
+                            ->autoApply()
+                            ->format('d/m/Y')
+                            ->default(fn (): string => today()->format('d/m/Y'))
+                            ->rules(['date_format:d/m/Y'])
+                            ->dehydrateStateUsing(fn ($state): ?string => filled($state) ? Carbon::createFromFormat('!d/m/Y', $state)->toDateString() : null)
                             ->visible(fn (Get $get): bool => ! (bool) $get('use_due_date'))
                             ->required(fn (Get $get): bool => ! (bool) $get('use_due_date'))
                             ->dehydrated(fn (Get $get): bool => ! (bool) $get('use_due_date'))
-                            ->native(false)
                             ->columnSpan(1),
                         Select::make('financial_account_id')
                             ->label('Conta Financeira')
@@ -87,7 +94,7 @@ final class BulkRegisterReceivablePaymentsAction
                             ->columnSpanFull(),
                     ]);
             })
-            ->action(function (BulkAction $action, Component $livewire, array $data): void {
+            ->action(function (BulkAction $action, Component $livewire, array $data) use ($payable): void {
                 $records = $action->getSelectedRecords();
 
                 if (method_exists($livewire, 'authorizeInstallment')) {
@@ -97,16 +104,17 @@ final class BulkRegisterReceivablePaymentsAction
                 }
 
                 try {
-                    $result = app(BulkRegisterReceivablePaymentsService::class)->register(
+                    $result = app(BulkRegisterInstallmentPaymentsService::class)->register(
                         $records,
                         Filament::getTenant(),
                         Filament::auth()->user(),
                         $data,
                         Filament::getCurrentPanel()?->getId(),
+                        payable: $payable,
                     );
                 } catch (ValidationException $exception) {
                     Notification::make()
-                        ->title('Não foi possível registrar os recebimentos')
+                        ->title($payable ? 'Não foi possível registrar os pagamentos' : 'Não foi possível registrar os recebimentos')
                         ->body(collect($exception->errors())->flatten()->implode(' '))
                         ->danger()
                         ->send();
@@ -125,7 +133,7 @@ final class BulkRegisterReceivablePaymentsAction
                 }
 
                 Notification::make()
-                    ->title('Recebimentos em massa concluídos')
+                    ->title($payable ? 'Pagamentos em massa concluídos' : 'Recebimentos em massa concluídos')
                     ->body($body)
                     ->success()
                     ->send();

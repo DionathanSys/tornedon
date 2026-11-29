@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Financial\Resources\AccountPayableInstallments\Tables;
 
 use App\Enum\AccountPayable\Status;
+use App\Filament\Clusters\Financial\Actions\BulkRegisterInstallmentPaymentsAction;
 use App\Filament\Clusters\Financial\Actions\IgnoreFinancialAction;
 use App\Filament\Clusters\Financial\Actions\RefreshChartAccountFromCategoryBulkAction;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\AccountPayableResource;
@@ -197,9 +198,12 @@ class AccountPayableInstallmentsTable
                     ->icon(Heroicon::Plus)
                     ->color('gray')
                     ->url(AccountPayableResource::getUrl('create')),
-                RefreshChartAccountFromCategoryBulkAction::make(),
-                IgnoreFinancialAction::make(bulk: true),
-                IgnoreFinancialAction::make(restore: true, bulk: true),
+                ActionGroup::make([
+                    RefreshChartAccountFromCategoryBulkAction::make(),
+                    BulkRegisterInstallmentPaymentsAction::make(payable: true),
+                    IgnoreFinancialAction::make(bulk: true),
+                    IgnoreFinancialAction::make(restore: true, bulk: true),
+                ])->label('Ações')->icon(Heroicon::Bars3)->button(),
             ])
             ->emptyStateHeading('Nenhuma parcela encontrada')
             ->emptyStateDescription('As parcelas das contas à pagar aparecerão aqui.')

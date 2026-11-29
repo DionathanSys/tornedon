@@ -3,9 +3,9 @@
 namespace App\Filament\Clusters\Financial\Resources\AccountReceivableInstallments\Tables;
 
 use App\Enum\AccountReceivable\Status;
+use App\Filament\Clusters\Financial\Actions\BulkRegisterInstallmentPaymentsAction;
 use App\Filament\Clusters\Financial\Actions\IgnoreFinancialAction;
 use App\Filament\Clusters\Financial\Actions\RefreshChartAccountFromCategoryBulkAction;
-use App\Filament\Clusters\Financial\Resources\AccountReceivableInstallments\Actions\BulkRegisterReceivablePaymentsAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\AccountReceivableResource;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\DeleteInstallmentAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\Actions\EditInstallmentAction;
@@ -175,10 +175,12 @@ class AccountReceivableInstallmentsTable
                     ->icon('heroicon-o-plus')
                     ->color('gray')
                     ->url(AccountReceivableResource::getUrl('create')),
-                RefreshChartAccountFromCategoryBulkAction::make(),
-                BulkRegisterReceivablePaymentsAction::make(),
-                IgnoreFinancialAction::make(bulk: true),
-                IgnoreFinancialAction::make(restore: true, bulk: true),
+                ActionGroup::make([
+                    RefreshChartAccountFromCategoryBulkAction::make(),
+                    BulkRegisterInstallmentPaymentsAction::make(),
+                    IgnoreFinancialAction::make(bulk: true),
+                    IgnoreFinancialAction::make(restore: true, bulk: true),
+                ])->label('Ações')->icon(Heroicon::Bars3)->button(),
             ])
             ->emptyStateHeading('Nenhuma parcela encontrada')
             ->emptyStateDescription('As parcelas das contas a receber aparecerao aqui.')
