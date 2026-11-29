@@ -88,6 +88,8 @@ class SefazDistributionPayableWorkflowTest extends TestCase
 
     public function test_listing_does_not_query_audit_history_but_detail_loads_it(): void
     {
+        $this->importNote();
+        $this->generate();
         DB::enableQueryLog();
 
         try {
@@ -97,10 +99,22 @@ class SefazDistributionPayableWorkflowTest extends TestCase
 
             $queries = collect(DB::getQueryLog())->pluck('query');
             $this->assertFalse($queries->contains(fn (string $sql): bool => str_contains($sql, 'audit_entries')));
+            $this->assertFalse($queries->contains(fn (string $sql): bool => str_contains($sql, 'account_payable_installments')));
 
             $record = $list->instance()->getTableRecords()->first();
             $this->assertFalse($record->relationLoaded('auditEntries'));
             $this->assertFalse($record->relationLoaded('ignoredBy'));
+            $this->assertArrayNotHasKey('items_json', $record->getAttributes());
+            $this->assertArrayNotHasKey('distribution_payload', $record->getAttributes());
+            $this->assertFalse($record->accountPayable->relationLoaded('installments'));
+            $this->assertFalse($record->fiscalDocument->relationLoaded('accountPayables'));
+            $this->assertNull($list->instance()->getTable()->getColumn('financial_status'));
+            $this->assertNull($list->instance()->getTable()->getColumn('financial_balance'));
+            $this->assertNull($list->instance()->getTable()->getColumn('next_financial_due_date'));
+
+            // Action resolution must retain payloads required by import and financial flows.
+            $actionRecord = $list->instance()->getTableRecord((string) $this->dfe->id);
+            $this->assertSame($this->dfe->items_json, $actionRecord->items_json);
 
             $detail = Livewire::test(ViewSefazDistributionDocument::class, ['record' => $this->dfe->id])
                 ->assertSuccessful();
@@ -242,18 +256,21 @@ class SefazDistributionPayableWorkflowTest extends TestCase
         $this->assertDatabaseCount('account_payable_installments', 1);
     }
 
-    public function test_filament_modal_generates_reviewed_installments_and_displays_financial_summary(): void
+    public function test_filament_modal_generates_reviewed_installments_and_links_the_account(): void
     {
         Livewire::test(ListSefazDistributionDocuments::class)
             ->callAction(TestAction::make('generateAccountPayable')->table($this->dfe), data: [
                 ...$this->paymentData(), 'installments_source' => 'manual', 'due_amount' => '1.234,56',
                 'amount_difference_reason' => 'Valor negociado com o fornecedor',
                 'installments' => [['due_date' => '2026-05-10', 'due_amount' => '1.000,00'], ['due_date' => '2026-07-15', 'due_amount' => '234,56']],
-            ])->assertHasNoActionErrors()->assertNotified()
-            ->assertSee('Em aberto')->assertSee('1.234,56')->assertSee('10/05/2026');
+            ])->assertHasNoActionErrors()->assertNotified();
         $this->assertDatabaseCount('account_payables', 1);
         $this->assertDatabaseCount('account_payable_installments', 2);
         $this->assertSame(1234.56, (float) AccountPayable::query()->sole()->due_amount);
+        $this->assertSame(AccountPayable::query()->sole()->id, $this->dfe->fresh()->account_payable_id);
+        $installment = AccountPayable::query()->sole()->installments()->orderBy('due_date')->first();
+        $this->assertSame('2026-05-10', $installment->due_date->toDateString());
+        $this->assertSame(1000.0, (float) $installment->due_amount);
     }
 
     public function test_filament_can_link_an_existing_account_without_creating_another(): void

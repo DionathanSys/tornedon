@@ -6,7 +6,6 @@ use App\Enum\SefazDistributionDocument\ImportStatus;
 use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Enum\SefazDistributionDocument\Status;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazDistributionDocumentRecordActions;
-use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\PayableSummary;
 use App\Models\SefazDistributionDocument;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -21,6 +20,7 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Malzariey\FilamentDaterangepickerFilter\Filters\DateRangeFilter;
 
 class SefazDistributionDocumentsTable
@@ -28,6 +28,29 @@ class SefazDistributionDocumentsTable
     public static function configure(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(function (Builder $query, bool $isResolvingRecord): void {
+                // Actions resolve the complete record; only the listing uses this projection.
+                if ($isResolvingRecord) {
+                    return;
+                }
+
+                $query->select([
+                    'sefaz_distribution_documents.id',
+                    'company_id', 'partner_id', 'fiscal_document_id', 'account_payable_id',
+                    'document_number', 'document_series', 'issuer_name', 'document_key',
+                    'status', 'import_status', 'manifestation_status', 'full_xml_available',
+                    'total_amount', 'issued_at', 'import_ready_at', 'last_seen_at', 'last_action',
+                    'nsu', 'full_xml_path', 'summary_xml_path',
+                ])->without([
+                    'partner', 'fiscalDocument', 'accountPayable',
+                    'accountPayable.installments', 'fiscalDocument.accountPayables',
+                    'fiscalDocument.accountPayables.installments',
+                ])->with([
+                    'partner:id,name',
+                    'fiscalDocument:id',
+                    'accountPayable:id,company_id',
+                ]);
+            })
             ->columns([
                 TextColumn::make('document_number')
                     ->label('Número NF')
@@ -101,18 +124,6 @@ class SefazDistributionDocumentsTable
                     ->badge()
                     ->placeholder('Não gerada')
                     ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('financial_status')->label('Situação financeira')->badge()
-                    ->state(fn (SefazDistributionDocument $record): string => PayableSummary::status($record))
-                    ->color(fn (string $state): string => match ($state) {
-                        'Quitado' => 'success', 'Em aberto', 'Parcialmente pago' => 'warning', default => 'gray'
-                    })
-                    ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('financial_balance')->label('Saldo financeiro')->money('BRL')
-                    ->state(fn (SefazDistributionDocument $record): float => PayableSummary::balance($record))
-                    ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('next_financial_due_date')->label('Próximo vencimento')->date('d/m/Y')->placeholder('-')
-                    ->state(fn (SefazDistributionDocument $record) => PayableSummary::nextDueDate($record))
                     ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('partner_id')
                     ->label('Fornecedor')
