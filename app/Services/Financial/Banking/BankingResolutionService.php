@@ -3,6 +3,7 @@
 namespace App\Services\Financial\Banking;
 
 use App\Jobs\ProcessBankingEventJob;
+use App\Models\AccountReceivableInstallmentPayment;
 use App\Models\BankingEvent;
 use App\Models\BankSlip;
 use App\Models\CashMovement;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\Services\Access\UserAccessService;
 use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Audit\AuditRecorder;
+use App\Services\Financial\CashMovementService;
 use App\Support\Financial\GroupedFinancialEffect;
 use App\Support\Financial\InstallmentPaymentGuard;
 use Filament\Facades\Filament;
@@ -20,6 +22,60 @@ use Illuminate\Validation\ValidationException;
 
 final class BankingResolutionService
 {
+    public function reverseIncorrectPayment(AccountReceivableInstallmentPayment $payment, int $companyId, User $user, string $date, string $reason): void
+    {
+        $payment = $payment->fresh() ?? abort(404);
+        abort_unless((int) $payment->company_id === $companyId && $user->isActive()
+            && app(UserAccessService::class)->allows($user, $payment->company, 'account_receivables.access', Filament::getCurrentPanel()?->getId()), 403);
+        $this->reason($reason);
+        Validator::make(['date' => $date], ['date' => ['required', 'date_format:Y-m-d']])->validate();
+
+        DB::transaction(function () use ($payment, $companyId, $user, $date, $reason): void {
+            if (! $payment->bank_confirmed_at || (bool) $payment->bank_slip_id === (bool) $payment->pix_charge_id) {
+                throw ValidationException::withMessages(['payment' => 'Selecione um recebimento confirmado e vinculado a uma cobrança bancária.']);
+            }
+            $field = $payment->bank_slip_id ? 'bank_slip_id' : 'pix_charge_id';
+            $model = $payment->bank_slip_id ? BankSlip::class : PixCharge::class;
+            $charge = $model::withTrashed()->where('company_id', $companyId)->lockForUpdate()->findOrFail($payment->{$field});
+            $installment = InstallmentPaymentGuard::lock($payment->installment);
+            $payment = AccountReceivableInstallmentPayment::where('company_id', $companyId)->lockForUpdate()->findOrFail($payment->id);
+            GroupedFinancialEffect::assertMutable($payment);
+            if ((int) $installment->company_id !== $companyId || (int) $charge->account_receivable_installment_id !== (int) $installment->id
+                || (int) $charge->connection?->company_id !== $companyId
+                || (int) $payment->{$field} !== (int) $charge->id || ! $payment->bank_confirmed_at
+                || (float) $payment->returned_amount > 0 || $date < $payment->payment_date->toDateString()) {
+                throw ValidationException::withMessages(['payment' => 'Recebimento já estornado ou incompatível com a cobrança/data informada.']);
+            }
+            $movement = CashMovement::where('origin_type', $payment::class)->where('origin_id', $payment->id)
+                ->whereNull('reversal_of_id')->lockForUpdate()->first();
+            if (! $movement || (int) $movement->company_id !== $companyId
+                || (int) $movement->financial_account_id !== (int) $payment->financial_account_id
+                || (int) round($movement->amount * 100) !== (int) round($payment->amount * 100)
+                || $movement->direction->value !== 'inflow' || $movement->reversed_at || $movement->reversals()->exists()
+                || $movement->hasStatementLinks()) {
+                throw ValidationException::withMessages(['payment' => 'Movimento incompatível, estornado ou conciliado. Revise os vínculos de conciliação antes de corrigir o recebimento.']);
+            }
+            $before = app(AuditRecorder::class)->snapshot($payment);
+            $cash = app(CashMovementService::class);
+            $reversal = $cash->reverseForReceivablePayment($payment, $user->id, $date);
+            if (! $reversal || $cash->hasError()) {
+                throw ValidationException::withMessages(['payment' => $cash->getMessageUser()]);
+            }
+            $reversal->update(['description' => 'Correção de recebimento bancário indevido: '.$movement->description, 'notes' => $reason]);
+            $payment->update(['returned_amount' => $payment->amount]);
+            app(AccountReceivableService::class)->resynchronizeAfterBankReturn($installment);
+            $event = app(BankingEventService::class)->record($charge, [
+                'resolution' => ['type' => 'incorrect_payment_reversal', 'payment_id' => $payment->id,
+                    'original_banking_event_id' => $payment->banking_event_id, 'cash_movement_id' => $reversal->id,
+                    'date' => $date, 'reason' => $reason, 'user_id' => $user->id],
+            ], 'incorrect_payment_reversal', 'manual');
+            $event->update(['status' => 'resolved', 'processed_at' => now()]);
+            $charge->update(['status' => 'needs_review', 'paid_at' => null, 'last_error' => 'Recebimento indevido estornado. Novas confirmações exigem resolução explícita.']);
+            app(AuditRecorder::class)->recordModelEvent($payment, 'banking.incorrect_payment_reversed', $reason, $before,
+                app(AuditRecorder::class)->snapshot($payment->fresh()), $user->id, metadata: ['banking_event_id' => $event->id]);
+        });
+    }
+
     public function authorize(BankingEvent $event, int $companyId, User $user): void
     {
         $event = $event->fresh() ?? abort(404);

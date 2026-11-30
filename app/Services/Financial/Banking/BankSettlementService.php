@@ -16,6 +16,13 @@ final class BankSettlementService
     public function settle(BankSlip|PixCharge $charge, BankingEvent $event): void
     {
         $events = app(BankingEventService::class);
+        if (BankingEvent::query()->where('company_id', $charge->company_id)
+            ->where($charge instanceof BankSlip ? 'bank_slip_id' : 'pix_charge_id', $charge->id)
+            ->where('operation', 'incorrect_payment_reversal')->exists()) {
+            $events->review($event, $charge, 'Cobrança com recebimento indevido estornado. Confira o pagamento e utilize a resolução explícita.');
+
+            return;
+        }
         if (! $charge->installment || (int) $charge->company_id !== (int) $charge->installment->company_id
             || (int) $charge->connection?->company_id !== (int) $charge->company_id) {
             $events->review($event, $charge, 'Liquidação sem parcela/conexão válida da mesma empresa.');

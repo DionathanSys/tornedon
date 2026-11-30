@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Services\Financial;
 
+use App\Filament\Clusters\Financial\Resources\AccountReceivableInstallmentPayments\Pages\ListAccountReceivableInstallmentPayments;
 use App\Filament\Clusters\Financial\Resources\BankingEvents\BankingEventResource;
 use App\Filament\Clusters\Financial\Resources\BankingEvents\Pages\ListBankingEvents;
 use App\Filament\Clusters\Financial\Resources\BankSlips\Pages\ListBankSlips;
@@ -178,6 +179,132 @@ class BankingOperationsTest extends TestCase
     private function paid(): array
     {
         return ['sucesso' => true, 'codigo' => 10, 'dados' => ['valor' => 100, 'data_pagamento' => '01/10/2026', 'status' => ['codigo' => 3]]];
+    }
+
+    public static function incorrectReceiptTypes(): array
+    {
+        return ['boleto' => [false], 'pix' => [true]];
+    }
+
+    #[DataProvider('incorrectReceiptTypes')]
+    public function test_incorrect_bank_receipt_is_reversed_and_new_observations_require_explicit_resolution(bool $pix): void
+    {
+        $charge = $pix ? $this->pix() : $this->slip;
+        $original = $this->observe($this->paid(), charge: $charge);
+        $payment = $charge->installment->payments()->sole();
+        $service = app(BankingResolutionService::class);
+        $service->reverseIncorrectPayment($payment, $this->company->id, $this->user, '2026-10-02', 'Provedor informou pagamento que não ocorreu.');
+
+        $this->assertSame(100.0, (float) $payment->fresh()->returned_amount);
+        $this->assertNotNull($payment->fresh()->bank_confirmed_at);
+        $this->assertSame('processed', $original->fresh()->status);
+        $this->assertSame(100.0, (float) $charge->installment->fresh()->balance_amount);
+        $this->assertSame(0.0, (float) $charge->installment->accountReceivable->fresh()->paid_amount);
+        $this->assertSame('needs_review', $charge->fresh()->status->value);
+        $this->assertDatabaseHas('cash_movements', ['direction' => 'outflow', 'amount' => 10000, 'transaction_date' => '2026-10-02 00:00:00']);
+        $this->assertDatabaseHas('banking_events', ['operation' => 'incorrect_payment_reversal', 'status' => 'resolved']);
+
+        // Identical retry remains deduplicated; a different observation cannot silently restore the receipt.
+        $this->observe($this->paid(), charge: $charge);
+        $body = $this->paid();
+        $body['dados']['data_pagamento'] = '03/10/2026';
+        $this->assertSame('needs_review', $this->observe($body, charge: $charge)->status);
+        $body['valor'] = 100;
+        $body['data_hora'] = '2026-10-03 12:00:00';
+        $event = $this->observe($body, source: 'webhook', charge: $charge);
+        $this->assertSame('needs_review', $event->status);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertSame(100.0, (float) $charge->installment->fresh()->balance_amount);
+
+        $service->confirmPayment($event, $this->company->id, $this->user, [
+            'amount' => 100, 'payment_date' => '2026-10-03', 'reason' => 'Novo pagamento efetivamente confirmado no extrato.',
+        ]);
+        $this->assertSame(0.0, (float) $charge->installment->fresh()->balance_amount);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 2);
+    }
+
+    public function test_incorrect_receipt_reversal_cannot_be_repeated(): void
+    {
+        $this->observe($this->paid());
+        $payment = $this->slip->installment->payments()->sole();
+        $service = app(BankingResolutionService::class);
+        $service->reverseIncorrectPayment($payment, $this->company->id, $this->user, '2026-10-02', 'Pagamento não ocorreu de fato.');
+        try {
+            $service->reverseIncorrectPayment($payment, $this->company->id, $this->user, '2026-10-02', 'Pagamento não ocorreu de fato.');
+            $this->fail('Deve rejeitar estorno repetido.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('cash_movements', 2);
+            $this->assertDatabaseCount('banking_events', 2);
+        }
+    }
+
+    public function test_incorrect_receipt_reversal_rejects_another_tenant(): void
+    {
+        $this->observe($this->paid());
+        $payment = $this->slip->installment->payments()->sole();
+        try {
+            app(BankingResolutionService::class)->reverseIncorrectPayment($payment, Company::factory()->create()->id,
+                $this->user, '2026-10-02', 'Pagamento não ocorreu de fato.');
+            $this->fail('Deve rejeitar empresa divergente.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+            $this->assertSame(0.0, (float) $payment->fresh()->returned_amount);
+            $this->assertDatabaseCount('cash_movements', 1);
+        }
+    }
+
+    public function test_incorrect_receipt_reversal_is_available_in_the_receipts_table(): void
+    {
+        $this->observe($this->paid());
+        $payment = $this->slip->installment->payments()->sole();
+        Livewire::test(ListAccountReceivableInstallmentPayments::class)
+            ->callTableAction('delete_payment', $payment, data: [
+                'reversal_date' => '2026-10-02', 'reason' => 'Confirmação indevida informada pelo provedor.',
+            ])
+            ->assertHasNoTableActionErrors()
+            ->assertNotified('Recebimento indevido estornado. Cobrança em revisão.');
+
+        $this->assertSame(100.0, (float) $payment->fresh()->returned_amount);
+        $this->assertDatabaseCount('cash_movements', 2);
+    }
+
+    public function test_incorrect_receipt_reversal_rejects_revoked_financial_access(): void
+    {
+        $this->observe($this->paid());
+        $payment = $this->slip->installment->payments()->sole();
+        $this->user->companyAccesses()->create(['company_id' => $this->company->id, 'permissions' => [], 'panels' => [], 'navigation' => []]);
+        try {
+            app(BankingResolutionService::class)->reverseIncorrectPayment($payment, $this->company->id,
+                $this->user, '2026-10-02', 'Pagamento não ocorreu de fato.');
+            $this->fail('Deve rejeitar acesso revogado.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+            $this->assertSame(0.0, (float) $payment->fresh()->returned_amount);
+            $this->assertDatabaseCount('cash_movements', 1);
+        }
+    }
+
+    public function test_incorrect_receipt_reversal_rolls_back_when_cash_reversal_fails(): void
+    {
+        $this->observe($this->paid());
+        $payment = $this->slip->installment->payments()->sole();
+        $cash = Mockery::mock(CashMovementService::class);
+        $cash->shouldReceive('reverseForReceivablePayment')->once()->andReturnNull();
+        $cash->shouldReceive('getMessageUser')->once()->andReturn('Falha ao estornar movimento.');
+        app()->instance(CashMovementService::class, $cash);
+
+        try {
+            app(BankingResolutionService::class)->reverseIncorrectPayment($payment, $this->company->id,
+                $this->user, '2026-10-02', 'Pagamento não ocorreu de fato.');
+            $this->fail('Deve rejeitar falha no estorno financeiro.');
+        } catch (ValidationException) {
+            $this->assertSame(0.0, (float) $payment->fresh()->returned_amount);
+            $this->assertSame(0.0, (float) $this->slip->installment->fresh()->balance_amount);
+            $this->assertSame('paid', $this->slip->fresh()->status->value);
+            $this->assertDatabaseCount('cash_movements', 1);
+            $this->assertDatabaseCount('banking_events', 1);
+        }
     }
 
     public function test_accepted_registration_is_processing_not_registered_and_freezes_payload(): void
