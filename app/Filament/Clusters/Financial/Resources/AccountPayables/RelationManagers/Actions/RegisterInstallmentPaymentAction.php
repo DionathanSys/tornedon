@@ -2,6 +2,7 @@
 
 namespace App\Filament\Clusters\Financial\Resources\AccountPayables\RelationManagers\Actions;
 
+use App\Models\AccountPayable;
 use App\Models\AccountPayableInstallment;
 use App\Models\FinancialAccount;
 use App\Services\AccountPayable\AccountPayableService;
@@ -14,6 +15,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 use Livewire\Component;
@@ -23,13 +25,28 @@ final class RegisterInstallmentPaymentAction
     public static function make(): Action
     {
         return Action::make('register_payment')
-            ->disabled(fn (AccountPayableInstallment $record) => $record->ignored_at || $record->status->value === 'cancelled' || (float) $record->balance_amount <= 0)
+            ->authorize(fn (AccountPayable|AccountPayableInstallment $record) => Filament::auth()->user()?->can($record instanceof AccountPayable ? 'view' : 'update', $record) ?? false)
+            ->disabled(fn (AccountPayable|AccountPayableInstallment $record) => $record instanceof AccountPayable
+                ? $record->status->value === 'cancelled' || ! $record->installments()->open()->exists()
+                : $record->ignored_at || $record->status->value === 'cancelled' || $record->accountPayable?->status->value === 'cancelled' || (float) $record->balance_amount <= 0)
             ->label('Registrar pagamento')
             ->icon('heroicon-o-currency-dollar')
             ->color('success')
             ->schema(fn (Schema $schema) => $schema
                 ->columns(2)
                 ->components([
+                    Select::make('account_payable_installment_id')->label('Parcela')
+                        ->visible(fn ($record) => $record instanceof AccountPayable)
+                        ->required(fn ($record) => $record instanceof AccountPayable)
+                        ->options(fn ($record) => $record instanceof AccountPayable ? $record->installments()->open()->orderBy('sequence_number')->get()
+                            ->mapWithKeys(fn ($item) => [$item->id => 'Parcela '.$item->sequence_number.' · '.$item->due_date?->format('d/m/Y').' · R$ '.number_format($item->balance_amount, 2, ',', '.')])->all() : [])
+                        ->live()->native(false)->columnSpanFull()
+                        ->afterStateUpdated(function ($record, Get $get, Set $set): void {
+                            $installment = self::installment($record, $get('account_payable_installment_id'));
+                            $set('amount', $installment?->balance_amount ?? 0);
+                            $set('description', $installment?->description ?? $record->description);
+                            $set('competence_date', null);
+                        }),
                     DatePicker::make('payment_date')
                         ->label('Data do pagamento')
                         ->columnSpan(1)
@@ -38,29 +55,32 @@ final class RegisterInstallmentPaymentAction
                         ->required(),
                     Select::make('competence_date')
                         ->label('Competência')
-                        ->options(fn (AccountPayableInstallment $record, Get $get): array => self::competenceOptions($record, (string) $get('payment_date')))
-                        ->visible(fn (AccountPayableInstallment $record, Get $get): bool => self::shouldAskCompetence($record, (string) $get('payment_date')))
-                        ->required(fn (AccountPayableInstallment $record, Get $get): bool => self::shouldAskCompetence($record, (string) $get('payment_date')))
+                        ->options(fn ($record, Get $get): array => self::competenceOptions(self::installment($record, $get('account_payable_installment_id')), (string) $get('payment_date')))
+                        ->visible(fn ($record, Get $get): bool => self::shouldAskCompetence(self::installment($record, $get('account_payable_installment_id')), (string) $get('payment_date')))
+                        ->required(fn ($record, Get $get): bool => self::shouldAskCompetence(self::installment($record, $get('account_payable_installment_id')), (string) $get('payment_date')))
                         ->native(false)
                         ->helperText('Obrigatório quando o pagamento ocorre em mês diferente do vencimento.')
                         ->columnSpan(1),
                     Money::make('amount')
                         ->label('Valor pago')
                         ->columnSpan(1)
-                        ->default(fn (AccountPayableInstallment $record) => $record->balance_amount)
+                        ->default(fn ($record) => $record instanceof AccountPayableInstallment ? $record->balance_amount : 0)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('interest_amount')
+                        ->default(0)
                         ->label('Juros')
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('fine_amount')
+                        ->default(0)
                         ->label('Multa')
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('discount_amount')
+                        ->default(0)
                         ->label('Desconto')
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
@@ -82,7 +102,7 @@ final class RegisterInstallmentPaymentAction
                     Textarea::make('description')
                         ->label('Descrição do Movimento')
                         ->rows(2)
-                        ->default(fn (AccountPayableInstallment $record) => $record->description ?? $record->accountPayable?->description)
+                        ->default(fn ($record) => $record->description ?? ($record instanceof AccountPayableInstallment ? $record->accountPayable?->description : null))
                         ->maxLength(255)
                         ->columnSpanFull(),
                     Textarea::make('notes')
@@ -90,7 +110,9 @@ final class RegisterInstallmentPaymentAction
                         ->rows(3)
                         ->columnSpanFull(),
                 ]))
-            ->action(function (AccountPayableInstallment $record, array $data): void {
+            ->action(function (AccountPayable|AccountPayableInstallment $record, array $data): void {
+                $record = self::installment($record, $data['account_payable_installment_id'] ?? null);
+                abort_unless($record && Filament::auth()->user()?->can('update', $record), 403);
                 $service = app(AccountPayableService::class);
                 $payment = $service->registerInstallmentPayment(
                     $record,
@@ -123,23 +145,32 @@ final class RegisterInstallmentPaymentAction
                     ->send();
             })
             ->after(function (Component $livewire): void {
+                if (method_exists($livewire, 'refreshAccountSummary')) {
+                    $livewire->refreshAccountSummary();
+                }
                 $livewire->dispatch('refresh-installments');
                 $livewire->dispatch('refresh-payments');
             });
     }
 
-    private static function shouldAskCompetence(AccountPayableInstallment $record, ?string $paymentDate): bool
+    private static function installment(AccountPayable|AccountPayableInstallment $record, mixed $id): ?AccountPayableInstallment
     {
-        if (blank($paymentDate) || ! $record->due_date) {
+        return $record instanceof AccountPayableInstallment ? $record : $record->installments()->open()
+            ->where('company_id', Filament::getTenant()?->id)->find($id);
+    }
+
+    private static function shouldAskCompetence(?AccountPayableInstallment $record, ?string $paymentDate): bool
+    {
+        if (blank($paymentDate) || ! $record?->due_date) {
             return false;
         }
 
         return ! Carbon::parse($paymentDate)->isSameMonth($record->due_date);
     }
 
-    private static function competenceOptions(AccountPayableInstallment $record, ?string $paymentDate): array
+    private static function competenceOptions(?AccountPayableInstallment $record, ?string $paymentDate): array
     {
-        if (blank($paymentDate) || ! $record->due_date) {
+        if (blank($paymentDate) || ! $record?->due_date) {
             return [];
         }
 

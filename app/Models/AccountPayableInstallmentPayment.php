@@ -6,6 +6,7 @@ use App\Models\Concerns\HasGroupedFinancialEffect;
 use App\Models\Concerns\TracksFinancialAuthorship;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 class AccountPayableInstallmentPayment extends Model
 {
@@ -52,5 +53,10 @@ class AccountPayableInstallmentPayment extends Model
     public function financialAccount(): BelongsTo
     {
         return $this->belongsTo(FinancialAccount::class, 'financial_account_id');
+    }
+
+    public function cashMovements(): MorphMany
+    {
+        return $this->morphMany(CashMovement::class, 'origin');
     }
 }

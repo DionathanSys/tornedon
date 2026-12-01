@@ -20,6 +20,8 @@ final class EditPaymentAction
     public static function make(): Action
     {
         return Action::make('edit_payment')
+            ->authorize('update')
+            ->disabled(fn (AccountPayableInstallmentPayment $record) => $record->reconciliationComponent()->exists())
             ->label('Editar pagamento')
             ->icon('heroicon-o-pencil-square')
             ->color('warning')

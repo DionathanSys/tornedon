@@ -33,7 +33,8 @@ class PaymentsRelationManager extends RelationManager
     #[On('refresh-payments')]
     public function refreshPayments(): void
     {
-        $this->resetTable();
+        $this->getOwnerRecord()->refresh();
+        $this->flushCachedTableRecords();
     }
 
     public function table(Table $table): Table

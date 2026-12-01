@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Financial\Resources\AccountPayables;
 
 use App\Filament\Clusters\Financial\FinancialCluster;
 use App\Filament\Clusters\Financial\RelationManagers\AccountAttachmentsRelationManager;
+use App\Filament\Clusters\Financial\RelationManagers\AccountHistoryRelationManager;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\CreateAccountPayable;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\EditAccountPayable;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\ListAccountPayables;
@@ -13,7 +14,6 @@ use App\Filament\Clusters\Financial\Resources\AccountPayables\Schemas\AccountPay
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Tables\AccountPayablesTable;
 use App\Models\AccountPayable;
 use BackedEnum;
-use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
@@ -51,11 +51,10 @@ class AccountPayableResource extends Resource
     public static function getRelations(): array
     {
         return [
-            RelationGroup::make('Parcelas e Pagamentos', [
-                InstallmentsRelationManager::class,
-                PaymentsRelationManager::class,
-            ]),
-            AccountAttachmentsRelationManager::class,
+            'installments' => InstallmentsRelationManager::class,
+            'payments' => PaymentsRelationManager::class,
+            'documents' => AccountAttachmentsRelationManager::class,
+            'history' => AccountHistoryRelationManager::class,
         ];
     }
 

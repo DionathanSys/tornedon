@@ -12,6 +12,8 @@ final class DeletePaymentAction
     public static function make(): Action
     {
         return Action::make('delete_payment')
+            ->authorize('delete')
+            ->disabled(fn (AccountPayableInstallmentPayment $record) => $record->reconciliationComponent()->exists())
             ->label('Excluir pagamento')
             ->icon('heroicon-o-trash')
             ->color('danger')

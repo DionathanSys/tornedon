@@ -11,5 +11,8 @@ trait RefreshesAccountSummary
     public function refreshAccountSummary(): void
     {
         $this->getRecord()->refresh();
+        if (method_exists($this, 'financialSummary')) {
+            unset($this->financialSummary);
+        }
     }
 }
