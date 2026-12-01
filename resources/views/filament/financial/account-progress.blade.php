@@ -1,5 +1,5 @@
 <div class="space-y-2">
-    <div class="flex items-center justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
+    <div class="text-sm text-gray-500 dark:text-gray-400" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
         <span>{{ $summary->cancelled ? 'Obrigação cancelada · valores preservados para consulta' : ($summary->outstandingAmount === 0 ? 'Sem saldo em aberto' : 'Progresso de liquidação') }}</span>
         <span>{{ number_format($summary->settlementPercentage, 1, ',', '.') }}%</span>
     </div>
