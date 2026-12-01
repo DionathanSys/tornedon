@@ -12,6 +12,7 @@ use App\Models\CashMovement;
 use App\Models\FinancialCategory;
 use App\Services\Financial\CashMovementService;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\CreateAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -95,7 +96,7 @@ class CashMovementsTable
                 TextColumn::make('reconciliationComponent.bank_reconciliation_group_id')
                     ->label('Operação de recebimento')
                     ->formatStateUsing(fn ($state, CashMovement $record) => '#'.$state.' · '.$record->reconciliationComponent?->group?->status)
-                    ->placeholder('-')->toggleable(),
+                    ->placeholder('-')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('transfer_group_id')
                     ->label('Vinculo')
                     ->formatStateUsing(fn ($state, $record): string => $record->isTransfer() ? 'Transferencia' : '-')
@@ -166,39 +167,39 @@ class CashMovementsTable
             ])
             ->recordUrl(null)
             ->recordActions([
-                ViewAction::make()->label('Origem e histórico')->iconButton(),
-                EditAction::make()
-                    ->iconButton()
-                    ->visible(fn ($record): bool => $record->origin_type === 'manual' && ! $record->isTransfer()),
-                EditTransferAction::make()
-                    ->iconButton(),
-                ReverseTransferAction::make()
-                    ->iconButton(),
-                Action::make('delete_safely')
-                    ->label('Excluir')
-                    ->icon('heroicon-o-trash')
-                    ->color('danger')
-                    ->iconButton()
-                    ->requiresConfirmation()
-                    ->modalHeading('Excluir movimento financeiro')
-                    ->modalDescription('Se este movimento veio de uma baixa de parcela, a baixa será desfeita e a conta voltará ao estado anterior. Movimentos conciliados serão preservados via estorno quando aplicável.')
-                    ->action(function (CashMovement $record): void {
-                        $service = app(CashMovementService::class);
+                ActionGroup::make([
+                    ViewAction::make()->label('Origem e histórico'),
+                    EditAction::make()
+                        ->visible(fn ($record): bool => $record->origin_type === 'manual' && ! $record->isTransfer()),
+                    EditTransferAction::make(),
+                    ReverseTransferAction::make(),
+                    Action::make('delete_safely')
+                        ->label('Excluir')
+                        ->icon('heroicon-o-trash')
+                        ->color('danger')
+                        ->requiresConfirmation()
+                        ->modalHeading('Excluir movimento financeiro')
+                        ->modalDescription('Se este movimento veio de uma baixa de parcela, a baixa será desfeita e a conta voltará ao estado anterior. Movimentos conciliados serão preservados via estorno quando aplicável.')
+                        ->action(function (CashMovement $record): void {
+                            $service = app(CashMovementService::class);
 
-                        if (! $service->deleteSafely($record, Auth::id())) {
+                            if (! $service->deleteSafely($record, Auth::id())) {
+                                Notification::make()
+                                    ->title($service->getMessageUser() ?: 'Não foi possível excluir o movimento.')
+                                    ->danger()
+                                    ->send();
+
+                                return;
+                            }
+
                             Notification::make()
-                                ->title($service->getMessageUser() ?: 'Não foi possível excluir o movimento.')
-                                ->danger()
+                                ->title($service->getMessage() ?: 'Movimento financeiro excluído com sucesso.')
+                                ->success()
                                 ->send();
-
-                            return;
-                        }
-
-                        Notification::make()
-                            ->title($service->getMessage() ?: 'Movimento financeiro excluído com sucesso.')
-                            ->success()
-                            ->send();
-                    }),
+                        }),
+                ])
+                    ->iconButton()
+                    ->icon('heroicon-o-bars-3'),
             ], RecordActionsPosition::BeforeCells)
             ->toolbarActions([
                 CreateAction::make()
