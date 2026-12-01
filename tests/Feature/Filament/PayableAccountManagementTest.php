@@ -41,7 +41,7 @@ class PayableAccountManagementTest extends TestCase
         Filament::setTenant($this->company);
     }
 
-    private function account(float $amount = 300): AccountPayable
+    private function account(float $amount = 300, int $installmentCount = 3): AccountPayable
     {
         $category = FinancialCategory::create([
             'company_id' => $this->company->id, 'name' => 'Fornecedor',
@@ -50,7 +50,7 @@ class PayableAccountManagementTest extends TestCase
         $service = app(AccountPayableService::class);
         $account = $service->create([
             'company_id' => $this->company->id, 'manual_counterparty_name' => 'Fornecedor de teste',
-            'due_date' => '2026-10-01', 'due_amount' => $amount, 'installment_count' => 3,
+            'due_date' => '2026-10-01', 'due_amount' => $amount, 'installment_count' => $installmentCount,
             'financial_category_id' => $category->id, 'document_number' => 'DOC-123',
         ], $this->user->id);
         $this->assertNotNull($account, $service->getMessageUser());
@@ -82,6 +82,40 @@ class PayableAccountManagementTest extends TestCase
             ->assertSee('Valor atualizado')->assertSee('Saldo vencido')
             ->assertSee('Parcelas')->assertSee('Pagamentos')->assertSee('Documentos')
             ->assertActionVisible('register_payment');
+    }
+
+    public function test_installment_relation_queries_do_not_grow_with_visible_rows(): void
+    {
+        $account = $this->account(5000, 50);
+        $page = Livewire::test(InstallmentsRelationManager::class, ['ownerRecord' => $account, 'pageClass' => ViewAccountPayable::class]);
+        $measure = function (int $rows) use ($page): array {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $start = microtime(true);
+            $page->set('tableRecordsPerPage', $rows);
+            $queries = DB::getQueryLog();
+            DB::disableQueryLog();
+
+            return ['count' => count($queries), 'seconds' => round(microtime(true) - $start, 3),
+                'repeated' => collect($queries)->countBy('query')->sortDesc()->take(8)->all()];
+        };
+        $small = $measure(5);
+        $large = $measure(50);
+        $this->assertLessThanOrEqual(10, $large['count'] - $small['count'], json_encode(['five_rows' => $small, 'fifty_rows' => $large], JSON_PRETTY_PRINT));
+        $this->assertLessThan(120, $large['count']);
+    }
+
+    public function test_installment_display_permissions_are_rechecked_after_access_is_revoked(): void
+    {
+        $account = $this->account();
+        $item = $account->installments()->first();
+        $page = Livewire::test(InstallmentsRelationManager::class, ['ownerRecord' => $account, 'pageClass' => ViewAccountPayable::class])
+            ->assertActionVisible(TestAction::make('register_payment')->table($item))
+            ->assertActionVisible(TestAction::make('installment_details')->table($item));
+        $this->user->companyAccesses()->create(['company_id' => $this->company->id, 'permissions' => [], 'panels' => ['admin' => true], 'navigation' => []]);
+
+        $page->call('$refresh')->assertForbidden();
+        $this->assertDatabaseCount('account_payable_installment_payments', 0);
     }
 
     public function test_installment_filters_use_balance_and_dates_instead_of_persisted_status(): void

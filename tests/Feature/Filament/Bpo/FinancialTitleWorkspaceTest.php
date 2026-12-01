@@ -79,12 +79,12 @@ class FinancialTitleWorkspaceTest extends TestCase
         Filament::setTenant($this->company);
     }
 
-    private function title(bool $payable = true)
+    private function title(bool $payable = true, int $installmentCount = 2)
     {
         $service = app($payable ? AccountPayableService::class : AccountReceivableService::class);
         $record = $service->create(['company_id' => $this->company->id, 'manual_counterparty_name' => $payable ? 'Fornecedor do espaço financeiro' : 'Cliente do espaço financeiro',
             'description' => 'Documento financeiro do layout customizado', 'document_number' => 'DOC-2026',
-            'due_date' => today()->toDateString(), 'due_amount' => 200, 'installment_count' => 2], $this->user->id);
+            'due_date' => today()->toDateString(), 'due_amount' => 200, 'installment_count' => $installmentCount], $this->user->id);
         $this->assertNotNull($record, $service->getMessage());
 
         return $record;
@@ -293,6 +293,32 @@ class FinancialTitleWorkspaceTest extends TestCase
             ->callMountedAction()->assertHasNoActionErrors();
         $this->assertSame('pix', $first->fresh()->payment_method->value);
         $this->assertNull($first->fresh()->bank_slip_code);
+    }
+
+    #[DataProvider('paymentTypes')]
+    public function test_account_installment_relation_authorization_queries_are_bounded(bool $payable): void
+    {
+        $title = $this->title($payable, 25);
+        $this->authenticate();
+        $page = Livewire::test($payable ? PayableInstallments::class : ReceivableInstallments::class, [
+            'ownerRecord' => $title, 'pageClass' => $payable ? ViewPayable::class : ViewReceivable::class,
+        ]);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $page->set('tableRecordsPerPage', 5);
+        $small = count(DB::getQueryLog());
+        DB::flushQueryLog();
+        $page->set('tableRecordsPerPage', 25);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertLessThanOrEqual(10, count($queries) - $small, json_encode([
+            'five_rows' => $small, 'twenty_five_rows' => count($queries),
+            'repeated' => collect($queries)->countBy('query')->sortDesc()->take(5)->all(),
+        ], JSON_PRETTY_PRINT));
+
+        DB::table('bpo_engagements')->where('id', $this->engagementId)->update(['is_active' => false]);
+        $page->call('$refresh')->assertForbidden();
     }
 
     #[DataProvider('paymentTypes')]

@@ -21,6 +21,9 @@ final class IgnoreFinancialAction
     public static function make(bool $restore = false, bool $bulk = false): Action
     {
         $class = $bulk ? BulkAction::class : Action::class;
+        // Display permission only, scoped to this action instance/request. The service
+        // independently rechecks permissions when the operation is executed.
+        $displayPermissions = [];
         $run = function (Collection $records, array $data, Component $livewire) use ($restore): void {
             $count = app(IgnoreFinancialInstallmentsService::class)->change($records, ! $restore,
                 $data['reason'], Filament::auth()->user(), Filament::getTenant(), Filament::getCurrentPanel()?->getId());
@@ -32,7 +35,7 @@ final class IgnoreFinancialAction
             ->label($restore ? 'Voltar a considerar' : 'Ignorar no módulo de contas')
             ->icon($restore ? 'heroicon-o-arrow-uturn-left' : 'heroicon-o-eye-slash')
             ->color($restore ? 'info' : 'warning')
-            ->visible(function ($record = null) use ($restore): bool {
+            ->visible(function ($record = null) use ($restore, &$displayPermissions): bool {
                 $user = Filament::auth()->user();
                 $company = Filament::getTenant();
                 if (! $user || ! $company) {
@@ -40,7 +43,12 @@ final class IgnoreFinancialAction
                 }
                 $models = $record ? [($record instanceof AccountPayable || $record instanceof AccountPayableInstallment) ? AccountPayableInstallment::class : AccountReceivableInstallment::class]
                     : [AccountPayableInstallment::class, AccountReceivableInstallment::class];
-                $allowed = collect($models)->contains(fn ($model) => app(ChangeInstallmentStatusService::class)->allows($user, $company, $model, Filament::getCurrentPanel()?->getId()));
+                $panel = Filament::getCurrentPanel()?->getId();
+                $allowed = collect($models)->contains(function ($model) use ($user, $company, $panel, &$displayPermissions): bool {
+                    $key = implode(':', [$user->id, $company->id, $panel, $model]);
+
+                    return $displayPermissions[$key] ??= app(ChangeInstallmentStatusService::class)->allows($user, $company, $model, $panel);
+                });
 
                 if (! $allowed) {
                     return false;

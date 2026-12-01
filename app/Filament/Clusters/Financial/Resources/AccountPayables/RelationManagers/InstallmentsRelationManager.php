@@ -19,11 +19,15 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Js;
 use Livewire\Attributes\On;
 
 class InstallmentsRelationManager extends RelationManager
 {
+    /** Private state is rebuilt on every Livewire request, including action execution. */
+    private array $installmentActionPermissions = [];
+
     protected static string $relationship = 'installments';
 
     public function isReadOnly(): bool
@@ -174,6 +178,7 @@ class InstallmentsRelationManager extends RelationManager
                 IgnoreFinancialAction::make(),
                 IgnoreFinancialAction::make(restore: true),
                 RegisterInstallmentPaymentAction::make()
+                    ->authorize(fn (AccountPayableInstallment $record) => $this->canAuthorizeInstallmentAction('update', $record))
                     ->tooltip('Registrar pagamento'),
                 EditInstallmentAction::make()
                     ->tooltip('Editar parcela')
@@ -200,6 +205,18 @@ class InstallmentsRelationManager extends RelationManager
             && $record->balance_amount > 0 && $record->due_date?->lt(today());
     }
 
+    private function canAuthorizeInstallmentAction(string $ability, AccountPayableInstallment $record): bool
+    {
+        $owner = $this->getOwnerRecord();
+        if ((int) $record->account_payable_id !== (int) $owner->id || (int) $record->company_id !== (int) $owner->company_id) {
+            return false;
+        }
+
+        // All rows share the same persisted account, tenant and policy scope. Resolve
+        // the actual installment policy once per ability, not on every menu evaluation.
+        return $this->installmentActionPermissions[$ability] ??= Gate::allows($ability, $record);
+    }
+
     /** Presentation only: persisted statuses and monetary values remain untouched. */
     private function financialState(AccountPayableInstallment $record): array
     {
@@ -215,7 +232,8 @@ class InstallmentsRelationManager extends RelationManager
     private function detailsAction(): Action
     {
         return Action::make('installment_details')->label('Detalhes e pagamentos')->icon('heroicon-o-eye')->slideOver()
-            ->authorize('view')->modalHeading(fn ($record) => 'Parcela '.$record->sequence_number.' · Detalhes e pagamentos')
+            ->authorize(fn (AccountPayableInstallment $record) => $this->canAuthorizeInstallmentAction('view', $record))
+            ->modalHeading(fn ($record) => 'Parcela '.$record->sequence_number.' · Detalhes e pagamentos')
             ->modalSubmitAction(false)->modalCancelActionLabel('Fechar')
             ->modalContent(fn (AccountPayableInstallment $record) => view('filament.financial.payable-installment-details', [
                 'installment' => $record,

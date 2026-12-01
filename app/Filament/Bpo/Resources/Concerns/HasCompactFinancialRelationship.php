@@ -10,6 +10,7 @@ use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 
 trait HasCompactFinancialRelationship
@@ -22,6 +23,11 @@ trait HasCompactFinancialRelationship
 
     protected function compactFinancialTable(Table $table, bool $payments): Table
     {
+        if (! $payments) {
+            $relationships = $this->getOwnerRecord() instanceof AccountPayable
+                ? ['accountPayable'] : ['accountReceivable', 'latestPixCharge', 'latestBankSlip'];
+            $table->modifyQueryUsing(fn (Builder $query) => $query->with($relationships));
+        }
         $visible = $payments ? ['installment.sequence_number', 'payment_date', 'amount', 'financialAccount.name'] : ['sequence_number', 'payment_method', 'due_date', 'due_amount', 'status'];
         foreach ($table->getColumns() as $column) {
             $column->toggleable(isToggledHiddenByDefault: ! in_array($column->getName(), $visible, true));
@@ -31,6 +37,7 @@ trait HasCompactFinancialRelationship
         }
         $actions = $table->getRecordActions();
         $paymentActions = [];
+        $displayPermissions = [];
         foreach ($actions as $item) {
             foreach ($item instanceof ActionGroup ? $item->getFlatActions() : [$item] as $action) {
                 $name = $action->getName();
@@ -41,8 +48,12 @@ trait HasCompactFinancialRelationship
                     'copy_pix_payment_link', 'open_pix_payment_link', 'copy_bank_slip_code', 'financial_history' => 'view',
                     default => 'update',
                 };
-                $action->authorize(fn () => app(CompanyAuthorization::class)->allowsRecord(Filament::auth()->user(), Filament::getTenant(),
-                    ($this->getOwnerRecord() instanceof AccountPayable ? 'account_payables' : 'account_receivables').'.'.$permission, $this->getOwnerRecord()));
+                $action->authorize(function () use ($permission, &$displayPermissions): bool {
+                    // Every row belongs to this account. Reuse display decisions only
+                    // for this table/request; booted() and the services still reauthorize.
+                    return $displayPermissions[$permission] ??= app(CompanyAuthorization::class)->allowsRecord(Filament::auth()->user(), Filament::getTenant(),
+                        ($this->getOwnerRecord() instanceof AccountPayable ? 'account_payables' : 'account_receivables').'.'.$permission, $this->getOwnerRecord());
+                });
                 if ($payments) {
                     $paymentActions[] = $action->grouped()->hiddenLabel(false);
                 }
