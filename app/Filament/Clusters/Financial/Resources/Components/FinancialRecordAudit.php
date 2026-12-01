@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Financial\Resources\Components;
 
 use App\Services\Audit\FinancialRecordHistory;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Support\Enums\Width;
@@ -45,9 +46,19 @@ final class FinancialRecordAudit
             $columns->put($column->getName(), $column->toggleable(isToggledHiddenByDefault: true));
         }
 
-        return $table->columns($columns->values()->all())
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['createdBy:id,name', 'updatedBy:id,name']))
-            ->pushRecordActions([self::historyAction()]);
+        $table->columns($columns->values()->all())
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['createdBy:id,name', 'updatedBy:id,name']));
+
+        $actions = $table->getRecordActions();
+        foreach ($actions as $action) {
+            if ($action instanceof ActionGroup) {
+                $action->actions([...$action->getActions(), self::historyAction()]);
+
+                return $table->recordActions($actions);
+            }
+        }
+
+        return $table->pushRecordActions([self::historyAction()]);
     }
 
     public static function historyAction(): Action
