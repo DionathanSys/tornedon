@@ -58,8 +58,6 @@ class ViewAccountPayable extends ViewRecord
             RegisterInstallmentPaymentAction::make(),
             EditAction::make()->label('Editar conta')->color('gray'),
             ActionGroup::make([
-                Action::make('manage_installments')->label('Gerenciar parcelas')->icon('heroicon-o-queue-list')
-                    ->action(fn () => $this->showManagementTab('installments')),
                 Action::make('attach_document')->label('Anexar documento')->icon('heroicon-o-paper-clip')
                     ->action(fn () => $this->showManagementTab('documents')),
                 IgnoreFinancialAction::make(),

@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class PayableAccountManagementTest extends TestCase
@@ -40,7 +41,7 @@ class PayableAccountManagementTest extends TestCase
         Filament::setTenant($this->company);
     }
 
-    private function account(): AccountPayable
+    private function account(float $amount = 300): AccountPayable
     {
         $category = FinancialCategory::create([
             'company_id' => $this->company->id, 'name' => 'Fornecedor',
@@ -49,7 +50,7 @@ class PayableAccountManagementTest extends TestCase
         $service = app(AccountPayableService::class);
         $account = $service->create([
             'company_id' => $this->company->id, 'manual_counterparty_name' => 'Fornecedor de teste',
-            'due_date' => '2026-10-01', 'due_amount' => 300, 'installment_count' => 3,
+            'due_date' => '2026-10-01', 'due_amount' => $amount, 'installment_count' => 3,
             'financial_category_id' => $category->id, 'document_number' => 'DOC-123',
         ], $this->user->id);
         $this->assertNotNull($account, $service->getMessageUser());
@@ -115,6 +116,109 @@ class PayableAccountManagementTest extends TestCase
         $this->assertDatabaseHas('account_payable_installment_payments', ['account_payable_installment_id' => $item->id, 'amount' => 40]);
         $this->assertSame(4000, $page->instance()->financialSummary->settledAmount);
         $this->assertSame(26000, $page->instance()->financialSummary->outstandingAmount);
+    }
+
+    public function test_header_payment_preselects_oldest_eligible_due_date_and_its_balance(): void
+    {
+        $account = $this->account();
+        $items = $account->installments()->orderBy('sequence_number')->get();
+        DB::table('account_payable_installments')->where('id', $items[0]->id)->update(['ignored_at' => now(), 'due_date' => '2026-01-01']);
+        DB::table('account_payable_installments')->where('id', $items[1]->id)->update(['due_date' => '2026-09-01']);
+        DB::table('account_payable_installments')->where('id', $items[2]->id)->update([
+            'due_date' => '2026-08-01', 'balance_amount' => 7325, 'description' => 'Descrição da parcela mais antiga',
+        ]);
+
+        Livewire::test(ViewAccountPayable::class, ['record' => $account->id])
+            ->mountAction('register_payment')
+            ->assertSet('mountedActions.0.data.account_payable_installment_id', $items[2]->id)
+            ->assertSet('mountedActions.0.data.amount', '73,25')
+            ->assertSet('mountedActions.0.data.description', 'Descrição da parcela mais antiga');
+
+        DB::table('account_payable_installments')->where('id', $items[2]->id)->update(['balance_amount' => 0]);
+        Livewire::test(ViewAccountPayable::class, ['record' => $account->id])
+            ->mountAction('register_payment')
+            ->assertSet('mountedActions.0.data.account_payable_installment_id', $items[1]->id)
+            ->assertSet('mountedActions.0.data.amount', '100,00');
+    }
+
+    public static function paymentDifferences(): array
+    {
+        return [
+            'juros do exemplo' => ['interest_amount', '257,43', '0,00', '0,00', '0,00', '1,88'],
+            'multa' => ['fine_amount', '257,43', '0,00', '0,00', '0,00', '1,88'],
+            'desconto' => ['discount_amount', '250,00', '0,00', '0,00', '0,00', '5,55'],
+            'juros com multa já preenchida' => ['interest_amount', '257,43', '99,00', '0,50', '0,00', '1,38'],
+            'multa com juros e desconto' => ['fine_amount', '257,43', '1,00', '99,00', '0,12', '1,00'],
+            'desconto com encargos' => ['discount_amount', '255,00', '1,00', '0,50', '99,00', '2,05'],
+            'milhares e centavos' => ['interest_amount', '1.257,43', '0,00', '0,00', '0,00', '1001,88'],
+            'sem diferença' => ['interest_amount', '255,55', '99,00', '0,00', '0,00', '0,00'],
+        ];
+    }
+
+    #[DataProvider('paymentDifferences')]
+    public function test_use_difference_fills_only_target_field_and_settles_through_existing_service(string $field, string $paid, string $interest, string $fine, string $discount, string $expected): void
+    {
+        $account = $this->account(766.65);
+        $item = $account->installments()->orderBy('due_date')->first();
+        $bank = FinancialAccount::create(['company_id' => $this->company->id, 'name' => 'Caixa', 'type' => 'cash', 'is_active' => true]);
+        $page = Livewire::test(ViewAccountPayable::class, ['record' => $account->id])
+            ->mountAction('register_payment')
+            ->set('mountedActions.0.data.amount', $paid)
+            ->set('mountedActions.0.data.interest_amount', $interest)
+            ->set('mountedActions.0.data.fine_amount', $fine)
+            ->set('mountedActions.0.data.discount_amount', $discount)
+            ->set('mountedActions.0.data.financial_account_id', $bank->id)
+            ->callAction(TestAction::make('use_difference')->schemaComponent($field, 'mountedActionSchema0'))
+            ->assertSet('mountedActions.0.data.'.$field, $expected);
+        foreach (['interest_amount' => $interest, 'fine_amount' => $fine, 'discount_amount' => $discount] as $name => $value) {
+            if ($name !== $field) {
+                $page->assertSet('mountedActions.0.data.'.$name, $value);
+            }
+        }
+        $this->assertDatabaseCount('account_payable_installment_payments', 0);
+        // Repeated clicks replace the adjustment, never accumulate it.
+        $page->callAction(TestAction::make('use_difference')->schemaComponent($field, 'mountedActionSchema0'))
+            ->assertSet('mountedActions.0.data.'.$field, $expected)
+            ->callMountedAction()->assertHasNoErrors();
+        $this->assertSame(0.0, (float) $item->fresh()->balance_amount);
+        $this->assertSame('paid', $item->fresh()->status->value);
+        $this->assertDatabaseCount('account_payable_installment_payments', 1);
+    }
+
+    public function test_invalid_difference_warns_and_keeps_current_values_without_registering_payment(): void
+    {
+        $account = $this->account(766.65);
+        Livewire::test(ViewAccountPayable::class, ['record' => $account->id])
+            ->mountAction('register_payment')
+            ->set('mountedActions.0.data.amount', '200,00')
+            ->set('mountedActions.0.data.interest_amount', '0,77')
+            ->callAction(TestAction::make('use_difference')->schemaComponent('interest_amount', 'mountedActionSchema0'))
+            ->assertSet('mountedActions.0.data.interest_amount', '0,77')
+            ->assertSet('mountedActions.0.data.discount_amount', '0,00')
+            ->assertNotified('Não foi possível usar a diferença');
+        $this->assertDatabaseCount('account_payable_installment_payments', 0);
+    }
+
+    public function test_installment_difference_uses_remaining_balance_including_previous_payment_adjustments(): void
+    {
+        $account = $this->account(766.65);
+        $item = $account->installments()->orderBy('due_date')->first();
+        $bank = FinancialAccount::create(['company_id' => $this->company->id, 'name' => 'Caixa', 'type' => 'cash', 'is_active' => true]);
+        $service = app(AccountPayableService::class);
+        $this->assertNotNull($service->registerInstallmentPayment($item, 55.55, today()->toDateString(), [
+            'financial_account_id' => $bank->id, 'interest_amount' => 1, 'fine_amount' => 0.25, 'discount_amount' => 0.10,
+        ]), $service->getMessageUser());
+
+        Livewire::test(InstallmentsRelationManager::class, ['ownerRecord' => $account->fresh(), 'pageClass' => ViewAccountPayable::class])
+            ->mountAction(TestAction::make('register_payment')->table($item))
+            ->assertSet('mountedActions.0.data.amount', '201,15')
+            ->set('mountedActions.0.data.amount', '203,03')
+            ->set('mountedActions.0.data.financial_account_id', $bank->id)
+            ->callAction(TestAction::make('use_difference')->schemaComponent('interest_amount', 'mountedActionSchema0'))
+            ->assertSet('mountedActions.0.data.interest_amount', '1,88')
+            ->callMountedAction()->assertHasNoErrors();
+        $this->assertSame(0.0, (float) $item->fresh()->balance_amount);
+        $this->assertSame(258.58, (float) $item->fresh()->paid_amount);
     }
 
     public function test_cancelled_account_has_no_payable_balance_and_no_payment_action(): void

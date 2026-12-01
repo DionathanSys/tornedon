@@ -19,6 +19,7 @@ use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Js;
 use Livewire\Attributes\On;
 
 class InstallmentsRelationManager extends RelationManager
@@ -52,11 +53,6 @@ class InstallmentsRelationManager extends RelationManager
             ->description('Totais do rodapé: registros filtrados (e página atual, quando paginada). O resumo acima representa a conta inteira. Parcelas canceladas preservam seus valores históricos.')
             ->modifyQueryUsing(fn (Builder $query) => $query->where('account_payable_installments.company_id', $this->getOwnerRecord()->company_id)->with('accountPayable'))
             ->columns([
-                TextColumn::make('bank_slip_code')
-                    ->label('Código do boleto')
-                    ->placeholder('-')
-                    ->copyable()
-                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('payment_method')
                     ->label('Forma de pagamento')
                     ->formatStateUsing(fn ($state) => $state?->description() ?? '-')
@@ -166,6 +162,15 @@ class InstallmentsRelationManager extends RelationManager
             ->headerActions([])
             ->recordActions(ActionGroup::make([
                 $this->detailsAction(),
+                Action::make('copy_bank_slip_code')
+                    ->label('Copiar código do boleto')
+                    ->icon(Heroicon::ClipboardDocument)
+                    ->visible(fn (AccountPayableInstallment $record): bool => filled($record->bank_slip_code))
+                    ->alpineClickHandler(function (AccountPayableInstallment $record): string {
+                        $code = Js::from($record->bank_slip_code);
+
+                        return "navigator.clipboard.writeText({$code}).then(() => { \$tooltip('Código do boleto copiado', { timeout: 2000 }); }).catch(() => { \$tooltip('Não foi possível copiar o código', { timeout: 3000 }); });";
+                    }),
                 IgnoreFinancialAction::make(),
                 IgnoreFinancialAction::make(restore: true),
                 RegisterInstallmentPaymentAction::make()
@@ -181,7 +186,8 @@ class InstallmentsRelationManager extends RelationManager
                         $livewire->dispatch('refresh-installments');
                         $livewire->dispatch('refresh-payments');
                     }),
-            ])->icon(Heroicon::Bars3)->tooltip('Ações da parcela'), position: RecordActionsPosition::AfterColumns)
+            ])->icon(Heroicon::Bars3)->tooltip('Ações da parcela'), position: RecordActionsPosition::BeforeColumns)
+            ->recordActionsAlignment('start')
             ->recordAction('installment_details')
             ->toolbarActions([])
             ->tap(fn (Table $table) => FinancialTableColumns::configure($table))

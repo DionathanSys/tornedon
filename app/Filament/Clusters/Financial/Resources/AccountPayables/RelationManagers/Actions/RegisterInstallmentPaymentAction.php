@@ -6,6 +6,8 @@ use App\Models\AccountPayable;
 use App\Models\AccountPayableInstallment;
 use App\Models\FinancialAccount;
 use App\Services\AccountPayable\AccountPayableService;
+use App\Support\Financial\InstallmentPaymentDifference;
+use App\Support\Financial\Money as FinancialMoney;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
@@ -17,6 +19,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Illuminate\Validation\ValidationException;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 use Livewire\Component;
 
@@ -38,12 +41,14 @@ final class RegisterInstallmentPaymentAction
                     Select::make('account_payable_installment_id')->label('Parcela')
                         ->visible(fn ($record) => $record instanceof AccountPayable)
                         ->required(fn ($record) => $record instanceof AccountPayable)
-                        ->options(fn ($record) => $record instanceof AccountPayable ? $record->installments()->open()->orderBy('sequence_number')->get()
+                        ->default(fn ($record) => $record instanceof AccountPayable ? self::oldestOpenInstallment($record)?->id : null)
+                        ->options(fn ($record) => $record instanceof AccountPayable ? $record->installments()->open()
+                            ->where('company_id', Filament::getTenant()?->id)->orderBy('due_date')->orderBy('sequence_number')->orderBy('id')->get()
                             ->mapWithKeys(fn ($item) => [$item->id => 'Parcela '.$item->sequence_number.' · '.$item->due_date?->format('d/m/Y').' · R$ '.number_format($item->balance_amount, 2, ',', '.')])->all() : [])
                         ->live()->native(false)->columnSpanFull()
                         ->afterStateUpdated(function ($record, Get $get, Set $set): void {
                             $installment = self::installment($record, $get('account_payable_installment_id'));
-                            $set('amount', $installment?->balance_amount ?? 0);
+                            $set('amount', str_replace('.', ',', FinancialMoney::decimal($installment ? FinancialMoney::stored($installment, 'balance_amount') : 0)));
                             $set('description', $installment?->description ?? $record->description);
                             $set('competence_date', null);
                         }),
@@ -64,24 +69,27 @@ final class RegisterInstallmentPaymentAction
                     Money::make('amount')
                         ->label('Valor pago')
                         ->columnSpan(1)
-                        ->default(fn ($record) => $record instanceof AccountPayableInstallment ? $record->balance_amount : 0)
+                        ->default(fn ($record) => ($record instanceof AccountPayableInstallment ? $record : self::oldestOpenInstallment($record))?->balance_amount ?? 0)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('interest_amount')
                         ->default(0)
                         ->label('Juros')
+                        ->suffixAction(self::useDifferenceAction('interest_amount'))
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('fine_amount')
                         ->default(0)
                         ->label('Multa')
+                        ->suffixAction(self::useDifferenceAction('fine_amount'))
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
                     Money::make('discount_amount')
                         ->default(0)
                         ->label('Desconto')
+                        ->suffixAction(self::useDifferenceAction('discount_amount'))
                         ->columnSpan(1)
                         ->formatStateUsing(fn ($state) => number_format($state, 2, ',', '.'))
                         ->required(),
@@ -102,7 +110,9 @@ final class RegisterInstallmentPaymentAction
                     Textarea::make('description')
                         ->label('Descrição do Movimento')
                         ->rows(2)
-                        ->default(fn ($record) => $record->description ?? ($record instanceof AccountPayableInstallment ? $record->accountPayable?->description : null))
+                        ->default(fn ($record) => $record instanceof AccountPayableInstallment
+                            ? ($record->description ?? $record->accountPayable?->description)
+                            : (self::oldestOpenInstallment($record)?->description ?? $record->description))
                         ->maxLength(255)
                         ->columnSpanFull(),
                     Textarea::make('notes')
@@ -151,6 +161,61 @@ final class RegisterInstallmentPaymentAction
                 $livewire->dispatch('refresh-installments');
                 $livewire->dispatch('refresh-payments');
             });
+    }
+
+    private static function oldestOpenInstallment(AccountPayable $record): ?AccountPayableInstallment
+    {
+        return $record->installments()->open()->where('company_id', Filament::getTenant()?->id)
+            ->orderBy('due_date')->orderBy('sequence_number')->orderBy('id')->first();
+    }
+
+    private static function useDifferenceAction(string $field): Action
+    {
+        return Action::make('use_difference')->label('Usar diferença')->icon('heroicon-o-calculator')->link()
+            ->tooltip('Calcular o valor necessário para quitar o saldo com o pagamento informado')
+            ->action(function (AccountPayable|AccountPayableInstallment $record, Get $get, Set $set) use ($field): void {
+                $installment = self::installment($record, $get('account_payable_installment_id'))?->refresh();
+                if (! $installment) {
+                    Notification::make()->title('Selecione uma parcela em aberto para usar a diferença.')->warning()->send();
+
+                    return;
+                }
+                abort_unless(Filament::auth()->user()?->can('update', $installment), 403);
+
+                if ($installment->ignored_at || $installment->status->value === 'cancelled' || $installment->accountPayable?->status->value === 'cancelled') {
+                    Notification::make()->title('Selecione uma parcela considerada e não cancelada.')->warning()->send();
+
+                    return;
+                }
+
+                try {
+                    $adjustments = [];
+                    foreach (['interest_amount', 'fine_amount', 'discount_amount'] as $name) {
+                        if ($name !== $field) {
+                            $adjustments[$name] = self::formCents($get($name));
+                        }
+                    }
+                    $difference = InstallmentPaymentDifference::calculate(
+                        FinancialMoney::stored($installment, 'balance_amount'), self::formCents($get('amount')), $field, $adjustments,
+                    );
+                } catch (ValidationException $exception) {
+                    Notification::make()->title('Não foi possível usar a diferença')
+                        ->body(collect($exception->errors())->flatten()->first())->warning()->send();
+
+                    return;
+                }
+
+                $set($field, str_replace('.', ',', FinancialMoney::decimal($difference)));
+            });
+    }
+
+    private static function formCents(mixed $value): int
+    {
+        if (is_string($value) && str_contains($value, ',')) {
+            $value = str_replace(',', '.', str_replace('.', '', $value));
+        }
+
+        return FinancialMoney::cents(blank($value) ? 0 : $value, strict: true);
     }
 
     private static function installment(AccountPayable|AccountPayableInstallment $record, mixed $id): ?AccountPayableInstallment

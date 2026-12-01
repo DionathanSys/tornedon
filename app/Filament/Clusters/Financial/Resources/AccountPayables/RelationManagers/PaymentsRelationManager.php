@@ -10,6 +10,7 @@ use Filament\Actions\ActionGroup;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Table;
 use Livewire\Attributes\On;
 
@@ -106,6 +107,8 @@ class PaymentsRelationManager extends RelationManager
                         }),
                 ])->icon(Heroicon::Bars3)->label('Ações do pagamento')->tooltip('Ações do pagamento')->iconButton(),
             ])
+            ->recordActionsPosition(RecordActionsPosition::BeforeColumns)
+            ->recordActionsAlignment('start')
             ->toolbarActions([])
             ->tap(fn (Table $table) => FinancialTableColumns::configure($table))
             ->emptyStateHeading('Nenhum pagamento registrado')
