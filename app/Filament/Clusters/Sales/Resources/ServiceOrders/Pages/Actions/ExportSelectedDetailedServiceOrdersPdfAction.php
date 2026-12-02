@@ -38,30 +38,42 @@ final class ExportSelectedDetailedServiceOrdersPdfAction
                     return response()->streamDownload(fn () => null, 'ordens-servico-detalhadas.pdf');
                 }
 
-                $records->loadMissing([
-                    'customer',
-                    'company',
-                    'equipment.owner',
-                    'technician',
-                    'supervisor',
-                    'salesperson',
-                    'items.service',
-                    'requisition.items.product',
-                ]);
+                $executionLimit = (int) ini_get('max_execution_time');
 
-                $formatter = app(ServiceOrderPdfDataFormatter::class);
+                if ($executionLimit > 0 && $executionLimit < 120) {
+                    set_time_limit(120);
+                }
 
-                $documents = $records
-                    ->map(fn ($record): array => [
-                        'record' => $record,
-                        'pdfData' => $formatter->format($record, (bool) ($data['include_service_photos'] ?? false)),
-                    ])
-                    ->values()
-                    ->all();
+                try {
+                    $records->loadMissing([
+                        'customer',
+                        'company',
+                        'equipment.owner',
+                        'technician',
+                        'supervisor',
+                        'salesperson',
+                        'items.service',
+                        'requisition.items.product',
+                    ]);
 
-                $pdfBinary = Pdf::loadView('pdf.service-order-batch', [
-                    'documents' => $documents,
-                ])->setPaper('a4')->output();
+                    $formatter = app(ServiceOrderPdfDataFormatter::class);
+
+                    $documents = $records
+                        ->map(fn ($record): array => [
+                            'record' => $record,
+                            'pdfData' => $formatter->format($record, (bool) ($data['include_service_photos'] ?? false)),
+                        ])
+                        ->values()
+                        ->all();
+
+                    $pdfBinary = Pdf::loadView('pdf.service-order-batch', [
+                        'documents' => $documents,
+                    ])->setPaper('a4')->output();
+                } finally {
+                    if ($executionLimit > 0 && $executionLimit < 120) {
+                        set_time_limit($executionLimit);
+                    }
+                }
 
                 $fileName = 'ordens-servico-detalhadas-'.now()->format('Y-m-d_H-i-s').'.pdf';
 

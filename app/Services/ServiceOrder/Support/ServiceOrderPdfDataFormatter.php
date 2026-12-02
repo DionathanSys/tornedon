@@ -10,6 +10,11 @@ use Illuminate\Support\Facades\Storage;
 
 class ServiceOrderPdfDataFormatter
 {
+    /** @var array<string, string|null> */
+    private array $companyLogos = [];
+
+    public function __construct(private readonly ServiceOrderPdfImageOptimizer $imageOptimizer) {}
+
     /**
      * @return array<string, mixed>
      */
@@ -121,7 +126,8 @@ class ServiceOrderPdfDataFormatter
             'additional_info_text' => $additionalInfoText,
             'summary_lines' => $summaryLines,
             'follow_up_responsible_name' => $serviceOrder->follow_up_responsible_name,
-            'customer_signature' => $serviceOrder->customer_signature,
+            // Twice the display resolution keeps signatures readable in print.
+            'customer_signature' => $this->imageOptimizer->resizeDataUri($serviceOrder->customer_signature, 520, 220),
             'customer_signed_at' => $this->formatCustomerSignedAt($serviceOrder),
             'customer_signed_by_name' => $serviceOrder->customer_signed_by_name,
             'generated_at' => now()->format('d/m/Y H:i'),
@@ -279,15 +285,25 @@ class ServiceOrderPdfDataFormatter
             return null;
         }
 
-        $logoDisk = Storage::disk(config('uploads.logo_disk'));
+        $diskName = config('uploads.logo_disk');
+        $logoPath = $serviceOrder->company->logo_path;
+        $cacheKey = json_encode([$diskName, $logoPath]);
 
-        if (! $logoDisk->exists($serviceOrder->company->logo_path)) {
-            return null;
+        if (array_key_exists($cacheKey, $this->companyLogos)) {
+            return $this->companyLogos[$cacheKey];
         }
 
-        $logoMime = $logoDisk->mimeType($serviceOrder->company->logo_path) ?: 'image/png';
+        $logoDisk = Storage::disk($diskName);
 
-        return 'data:'.$logoMime.';base64,'.base64_encode((string) $logoDisk->get($serviceOrder->company->logo_path));
+        if (! $logoDisk->exists($logoPath)) {
+            return $this->companyLogos[$cacheKey] = null;
+        }
+
+        $logoMime = $logoDisk->mimeType($logoPath) ?: 'image/png';
+        $source = 'data:'.$logoMime.';base64,'.base64_encode((string) $logoDisk->get($logoPath));
+
+        // Three times the 58px display size is sufficient for the printed logo.
+        return $this->companyLogos[$cacheKey] = $this->imageOptimizer->resizeDataUri($source, 174, 174);
     }
 
     /**
