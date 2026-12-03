@@ -1944,6 +1944,46 @@ OFX;
         Log::shouldHaveReceived('error')->once();
     }
 
+    public static function suggestionExceptionCases(): array
+    {
+        return ['within tolerance' => [100.0, false], 'outside tolerance' => [105.0, true]];
+    }
+
+    #[DataProvider('suggestionExceptionCases')]
+    public function test_use_suggestion_action_reconciles_and_only_requires_a_reason_for_exceptions(float $amount, bool $requiresReason): void
+    {
+        $this->user->companies()->attach($this->company, ['role' => 'member', 'is_active' => true]);
+        $this->actingAs($this->user);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($this->company);
+        $this->user->companyAccesses()->create([
+            'company_id' => $this->company->id, 'permissions' => ['cash_movements.access'],
+            'panels' => ['admin' => true], 'navigation' => [],
+        ]);
+        $movement = $this->createCashMovement(CashMovementDirection::INFLOW, $amount);
+        $line = $this->importLine('CREDIT', '100.00', 'use-suggestion-action');
+        $this->assertSame($movement->id, $line->suggestions()[0]['origin_id']);
+
+        $component = Livewire::test(LinesRelationManager::class, [
+            'ownerRecord' => $line->import,
+            'pageClass' => ViewBankStatementImport::class,
+        ])->mountTableAction('use_single_suggestion', $line);
+
+        if ($requiresReason) {
+            $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+            $component->callMountedTableAction()
+                ->assertHasTableActionErrors(['exception_reason' => 'required']);
+            $this->assertNull($line->fresh()->cash_movement_id);
+            $component->setTableActionData(['exception_reason' => 'Tarifa bancária descontada no crédito.'])
+                ->callMountedTableAction();
+        }
+
+        $component->assertHasNoTableActionErrors()
+            ->assertNotified(Notification::make()->title('Linha do extrato conciliada com sucesso.')->success());
+        $this->assertSame('reconciled', $line->fresh()->reconciliation_status->value);
+        $this->assertSame($movement->id, $line->fresh()->cash_movement_id);
+    }
+
     public function test_refresh_suggestions_action_displays_failures_and_empty_results_without_false_success(): void
     {
         $this->user->companies()->attach($this->company, ['role' => 'member', 'is_active' => true]);

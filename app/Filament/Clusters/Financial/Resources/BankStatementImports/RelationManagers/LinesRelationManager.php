@@ -114,14 +114,14 @@ class LinesRelationManager extends RelationManager
                     ->color('success')
                     ->iconButton()
                     ->visible(fn (BankStatementLine $record): bool => $record->reconciliation_status?->canResolve() === true && $record->suggestionsStatus() === 'ready')
-                    ->modalHidden(fn (BankStatementLine $record): bool => ! $this->suggestionRequiresExceptionReason($record, $record->suggestions()[0]))
-                    ->schema(fn (Schema $schema): Schema => $schema->components([
+                    ->modalHidden(fn (BankStatementLine $record): bool => ! $this->suggestionRequiresExceptionReason($record, $record->suggestions()[0] ?? []))
+                    ->schema(fn (Schema $schema, BankStatementLine $record): Schema => $schema->components($this->suggestionRequiresExceptionReason($record, $record->suggestions()[0] ?? []) ? [
                         Textarea::make('exception_reason')
                             ->label('Justificativa de exceção')
                             ->helperText('A sugestão está fora da margem de valor ou data configurada.')
                             ->required()
                             ->rows(3),
-                    ]))
+                    ] : []))
                     ->action(function (BankStatementLine $record, array $data): void {
                         $this->applySuggestion($record, $record->suggestions()[0], $data['exception_reason'] ?? null);
                     }),
