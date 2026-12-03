@@ -270,6 +270,115 @@ class BankStatementImportAndReconciliationTest extends TestCase
         $this->assertDatabaseCount('bank_statement_import_runs', 2);
     }
 
+    public function test_imports_asaas_ofx_with_pix_receipts_and_fees(): void
+    {
+        $ofx = <<<'OFX'
+OFXHEADER:100
+DATA:OFXSGML
+VERSION:102
+SECURITY:NONE
+ENCODING:USASCII
+CHARSET:NONE
+COMPRESSION:NONE
+OLDFILEUID:NONE
+NEWFILEUID:NONE
+<OFX>
+  <SIGNONMSGSRSV1>
+    <SONRS>
+      <STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS>
+      <DTSERVER>20261203</DTSERVER>
+      <LANGUAGE>POR</LANGUAGE>
+      <FI>
+        <ORG>ASAAS Gestao Financeira Instituicao de Pagamento S.A.</ORG>
+        <FID>461</FID>
+      </FI>
+    </SONRS>
+  </SIGNONMSGSRSV1>
+  <BANKMSGSRSV1>
+    <STMTTRNRS>
+      <TRNUID>1</TRNUID>
+      <STATUS><CODE>0</CODE><SEVERITY>INFO</SEVERITY></STATUS>
+      <STMTRS>
+        <CURDEF>BRL</CURDEF>
+        <BANKACCTFROM>
+          <BANKID>461</BANKID>
+          <ACCTID>12345678</ACCTID>
+          <ACCTTYPE>CHECKING</ACCTTYPE>
+        </BANKACCTFROM>
+        <BANKTRANLIST>
+          <DTSTART>20261201</DTSTART>
+          <DTEND>20261203</DTEND>
+          <STMTTRN>
+            <TRNTYPE>XFER</TRNTYPE>
+            <DTPOSTED>20261201</DTPOSTED>
+            <TRNAMT>-3.00</TRNAMT>
+            <FITID>1001</FITID>
+            <MEMO>Transacao via Pix com chave para FORNECEDOR TESTE</MEMO>
+          </STMTTRN>
+          <STMTTRN>
+            <TRNTYPE>CREDIT</TRNTYPE>
+            <DTPOSTED>20261201</DTPOSTED>
+            <TRNAMT>1470.00</TRNAMT>
+            <FITID>1002</FITID>
+            <CHECKNUM>900001</CHECKNUM>
+            <MEMO>Cobranca recebida - fatura nr. 900001 CLIENTE TESTE</MEMO>
+          </STMTTRN>
+          <STMTTRN>
+            <TRNTYPE>FEE</TRNTYPE>
+            <DTPOSTED>20261201</DTPOSTED>
+            <TRNAMT>-1.99</TRNAMT>
+            <FITID>1003</FITID>
+            <CHECKNUM>900001</CHECKNUM>
+            <MEMO>Taxa de boleto - fatura nr. 900001 CLIENTE TESTE</MEMO>
+          </STMTTRN>
+        </BANKTRANLIST>
+        <LEDGERBAL>
+          <BALAMT>13899.64</BALAMT>
+          <DTASOF>20261203</DTASOF>
+        </LEDGERBAL>
+      </STMTRS>
+    </STMTTRNRS>
+  </BANKMSGSRSV1>
+</OFX>
+OFX;
+
+        $import = $this->importService->importFromString(
+            $this->company->id,
+            $this->financialAccount->id,
+            $ofx,
+            'extrato-asaas.ofx',
+            $this->user->id,
+        );
+
+        $this->assertNotNull($import, $this->importService->getMessageUser());
+        $this->assertSame('Asaas', data_get($import->metadata, 'institution_name'));
+        $this->assertSame('461', data_get($import->metadata, 'bank_id'));
+        $this->assertNull(data_get($import->metadata, 'branch_id'));
+        $this->assertSame('12345678', data_get($import->metadata, 'account_id'));
+        $this->assertSame('2026-12-01', data_get($import->metadata, 'statement_start'));
+        $this->assertSame('2026-12-03', data_get($import->metadata, 'statement_end'));
+        $this->assertEquals(13899.64, data_get($import->metadata, 'ledger_balance'));
+        $this->assertCount(3, $import->lines);
+
+        $lines = $import->lines->keyBy('external_id');
+        foreach ([
+            '1001' => [3.00, 'outflow', 'XFER', null],
+            '1002' => [1470.00, 'inflow', 'CREDIT', '900001'],
+            '1003' => [1.99, 'outflow', 'FEE', '900001'],
+        ] as $externalId => [$amount, $direction, $type, $document]) {
+            $line = $lines->get($externalId);
+            $this->assertNotNull($line);
+            $this->assertEquals($amount, $line->amount);
+            $this->assertSame($direction, data_get($line->metadata, 'direction'));
+            $this->assertSame($type, data_get($line->metadata, 'raw.trntype'));
+            $this->assertSame($document, $line->document_number);
+            $this->assertSame('2026-12-01', $line->transaction_date->toDateString());
+            $this->assertSame(data_get($line->metadata, 'raw.memo'), $line->description);
+            $this->assertSame($this->company->id, $line->company_id);
+            $this->assertSame($this->financialAccount->id, $line->financial_account_id);
+        }
+    }
+
     public function test_imports_banco_inter_ofx(): void
     {
         $ofx = <<<'OFX'

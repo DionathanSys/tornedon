@@ -11,6 +11,7 @@ use App\Models\FinancialAccount;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Financial\BankStatement\Contracts\BankOfxNormalizerInterface;
 use App\Services\Financial\BankStatement\Contracts\OfxStatementParserInterface;
+use App\Services\Financial\BankStatement\Normalizers\AsaasOfxNormalizer;
 use App\Services\Financial\BankStatement\Normalizers\BradescoOfxNormalizer;
 use App\Services\Financial\BankStatement\Normalizers\InterOfxNormalizer;
 use App\Services\Financial\BankStatement\Normalizers\SicoobOfxNormalizer;
@@ -321,6 +322,7 @@ class ImportBankStatementService
     private function availableNormalizers(): array
     {
         return $this->normalizers ?? [
+            new AsaasOfxNormalizer,
             new BradescoOfxNormalizer,
             new InterOfxNormalizer,
             new SicoobOfxNormalizer,
@@ -337,7 +339,7 @@ class ImportBankStatementService
         }
 
         throw ValidationException::withMessages([
-            'file' => ['Banco OFX nao homologado para importacao automatica. Suporte atual: Bradesco, Banco Inter, Sicoob e Sicredi.'],
+            'file' => ['Banco OFX nao homologado para importacao automatica. Suporte atual: Asaas, Bradesco, Banco Inter, Sicoob e Sicredi.'],
         ]);
     }
 
