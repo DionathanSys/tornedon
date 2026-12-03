@@ -8,6 +8,7 @@ use App\Enum\Payment\Condition as PaymentCondition;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Filament\Clusters\Financial\Resources\Components\AutoReceiptFields;
 use App\Filament\Clusters\Financial\Resources\Components\SelectFinancialCategory;
+use App\Filament\Clusters\Financial\Resources\Invoices\InvoiceResource;
 use App\Filament\Clusters\Sales\Resources\Components\SelectPartner;
 use App\Models\AccountReceivable;
 use App\Models\CardInstitution;
@@ -17,6 +18,7 @@ use App\Services\Financial\Banking\BankSlipEligibilityService;
 use App\Services\Financial\CardReceivableCalculatorService;
 use App\Support\Financial\AccountEditGuard;
 use App\Support\Financial\InstallmentSchedule;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Hidden;
@@ -93,6 +95,16 @@ class AccountReceivableForm
                             ->columnSpanFull(),
                         Select::make('invoice_id')
                             ->label('Fatura')
+                            ->afterLabel(Action::make('open_invoice')
+                                ->label('Abrir fatura')
+                                ->icon('heroicon-o-arrow-top-right-on-square')
+                                ->iconButton()
+                                ->tooltip('Abrir fatura')
+                                ->visible(fn (?AccountReceivable $record): bool => $record?->invoice !== null
+                                    && (int) $record->invoice->company_id === (int) Filament::getTenant()?->getKey()
+                                    && InvoiceResource::canEdit($record->invoice))
+                                ->url(fn (?AccountReceivable $record): ?string => $record?->invoice
+                                    ? InvoiceResource::getUrl('edit', ['record' => $record->invoice]) : null))
                             ->columnSpan(['md' => 1])
                             ->relationship('invoice', 'invoice_number')
                             ->disabled()
