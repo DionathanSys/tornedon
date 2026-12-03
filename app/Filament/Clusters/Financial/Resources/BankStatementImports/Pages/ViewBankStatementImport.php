@@ -10,10 +10,19 @@ use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Livewire\Attributes\Computed;
 
 class ViewBankStatementImport extends ViewRecord
 {
     protected static string $resource = BankStatementImportResource::class;
+
+    #[Computed]
+    public function hasProcessedLines(): bool
+    {
+        return $this->getRecord()->lines()
+            ->where('reconciliation_status', '!=', BankStatementLineStatus::PENDING)
+            ->exists();
+    }
 
     protected function getHeaderActions(): array
     {
@@ -25,12 +34,8 @@ class ViewBankStatementImport extends ViewRecord
                 ->color('danger')
                 ->requiresConfirmation()
                 ->modalDescription('A importação só pode ser excluída se todas as suas linhas estiverem pendentes.')
-                ->disabled(fn (BankStatementImport $record): bool => $record->lines()
-                    ->where('reconciliation_status', '!=', BankStatementLineStatus::PENDING)
-                    ->exists())
-                ->tooltip(fn (BankStatementImport $record): ?string => $record->lines()
-                    ->where('reconciliation_status', '!=', BankStatementLineStatus::PENDING)
-                    ->exists()
+                ->disabled(fn (): bool => $this->hasProcessedLines)
+                ->tooltip(fn (): ?string => $this->hasProcessedLines
                     ? 'Todas as linhas devem estar pendentes para excluir a importação.'
                     : null)
                 ->action(function (BankStatementImport $record): void {

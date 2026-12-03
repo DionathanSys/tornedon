@@ -7,6 +7,8 @@ use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Enum\SefazDistributionDocument\Status;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\ListingPayableAccess;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazDistributionDocumentRecordActions;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazListingAccess;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\SefazDistributionDocumentResource;
 use App\Models\SefazDistributionDocument;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -28,7 +30,11 @@ class SefazDistributionDocumentsTable
 {
     public static function configure(Table $table): Table
     {
+        $access = new SefazListingAccess;
+
         return $table
+            ->recordUrl(fn (SefazDistributionDocument $record): ?string => $access->canViewDocument($record)
+                ? SefazDistributionDocumentResource::getUrl('view', ['record' => $record->id]) : null)
             ->modifyQueryUsing(function (Builder $query, bool $isResolvingRecord): void {
                 // Actions resolve the complete record; only the listing uses this projection.
                 if ($isResolvingRecord) {

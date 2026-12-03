@@ -40,6 +40,21 @@ class GetBankReconciliationSuggestions
                 continue;
             }
 
+            // Fetch candidates by origin in batches instead of querying each suggestion.
+            $candidates = [];
+            foreach (collect($suggestions)->groupBy('origin_type') as $originType => $group) {
+                $query = match ($originType) {
+                    'cash_movement' => $eligibility->movementsForLine($line)->with([
+                        'counterpartyPartner',
+                        'payablePayment.installment.accountPayable.supplier',
+                        'receivablePayment.installment.accountReceivable.customer',
+                    ]),
+                    'account_receivable_installment' => $eligibility->installmentsForLine($line)->with('accountReceivable.customer'),
+                    'account_payable_installment' => $eligibility->installmentsForLine($line)->with('accountPayable.supplier'),
+                };
+                $candidates[$originType] = $query->whereKey($group->pluck('origin_id')->all())->get()->keyBy('id');
+            }
+
             foreach ($suggestions as $suggestion) {
                 $type = match ($suggestion['origin_type']) {
                     'cash_movement' => 'cash_movement',
@@ -47,10 +62,7 @@ class GetBankReconciliationSuggestions
                     'account_payable_installment' => 'payable',
                 };
                 $movement = $type === 'cash_movement';
-                $query = $movement
-                    ? $eligibility->movementsForLine($line)
-                    : $eligibility->installmentsForLine($line)->with($type === 'receivable' ? 'accountReceivable.customer' : 'accountPayable.supplier');
-                $record = $query->find($suggestion['origin_id']);
+                $record = $candidates[$suggestion['origin_type']]->get($suggestion['origin_id']);
                 if (! $record) {
                     continue;
                 }

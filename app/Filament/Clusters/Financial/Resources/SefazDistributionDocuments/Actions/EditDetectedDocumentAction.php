@@ -15,12 +15,11 @@ class EditDetectedDocumentAction
 {
     public static function make(): Action
     {
+        $access = new SefazListingAccess;
+
         return Action::make('editDetectedDocument')
             ->label('Editar DF-e')->icon('heroicon-o-pencil-square')
-            ->authorize(fn (SefazDistributionDocument $record): bool => auth()->user()?->isActive()
-                && auth()->user()->isSuperAdmin()
-                && auth()->user()->canAccessTenant($record->company)
-                && (int) Filament::getTenant()?->id === (int) $record->company_id)
+            ->authorize(fn (SefazDistributionDocument $record): bool => $access->canEdit($record))
             ->fillForm(fn (SefazDistributionDocument $record): array => $record->only(['document_key', 'document_number', 'document_series', 'issuer_name', 'total_amount', 'issued_at']))
             ->schema([
                 TextInput::make('document_key')->label('Chave de acesso')->required()->length(44),

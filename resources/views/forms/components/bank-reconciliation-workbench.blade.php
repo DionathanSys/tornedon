@@ -1,11 +1,21 @@
 <x-dynamic-component :component="$getFieldWrapperView()" :field="$field">
+    @assets
+        <script src="{{ \Illuminate\Support\Facades\Vite::asset('resources/js/bank-reconciliation-workbench.js') }}" type="module"></script>
+    @endassets
+    @php
+        $bankSummary = $getBankSummary();
+        $statementLineIds = array_column($bankSummary['lines'], 'id');
+        sort($statementLineIds);
+    @endphp
     <div
         class="brw"
-        x-data="{{ file_get_contents(resource_path('js/bank-reconciliation-workbench.js')) }}({
+        wire:key="bank-reconciliation-{{ $getKey() }}-{{ implode('-', $statementLineIds) }}"
+        wire:ignore
+        x-data="bankReconciliationWorkbench({
             state: $wire.entangle(@js($getStatePath())),
-            bank: @js($getBankSummary()),
+            bank: @js($bankSummary),
             categoryOptions: @js($getCategoryOptions()),
-            expenseOptions: @js($getRetainedExpenseOptions()),
+            loadExpenseOptions: () => $wire.callSchemaComponentMethod(@js($getKey()), 'getRetainedExpenseOptions', {}),
             idempotencyKey: @js((string) \Illuminate\Support\Str::uuid()),
             searchRecords: (type, search, page) => $wire.callSchemaComponentMethod(@js($getKey()), 'searchRecords', { type, search, page }),
             loadSuggestions: () => $wire.callSchemaComponentMethod(@js($getKey()), 'loadSuggestions', {}),
@@ -33,6 +43,13 @@
             </aside>
 
             <section class="brw-system" aria-label="Registros do sistema">
+                <div x-show="isRetained" x-cloak>
+                    <p class="brw-muted" x-show="expenseOptionsLoading" role="status">Carregando cadastros das despesas retidas…</p>
+                    <div x-show="expenseOptionsError" role="alert">
+                        <p class="brw-date-warning" x-text="expenseOptionsError"></p>
+                        <button type="button" class="brw-text-button" @click="loadExpenseOptions()" :disabled="expenseOptionsLoading">Tentar novamente</button>
+                    </div>
+                </div>
                 <div class="brw-section-heading"><div><div class="brw-eyebrow">Registros do sistema</div><h3>O que corresponde a esse lançamento?</h3></div></div>
                 <section class="brw-suggestions" aria-label="Sugestões recomendadas" :aria-busy="suggestionsLoading">
                     <div class="brw-suggestions-heading">
@@ -75,7 +92,7 @@
                                 <p class="brw-muted" x-text="bundle.reason"></p>
                                 <ul><template x-for="item in bundle.items" :key="item.id"><li><span x-text="(item.party || item.description) + ' · #' + item.id"></span><strong x-text="money(Math.round(item.suggested_amount * 100))"></strong></li></template></ul>
                                 <p class="brw-date-warning" x-show="bundle.ambiguous">Existem outras composições possíveis. Confira os registros.</p>
-                                <button type="button" class="brw-text-button" :disabled="items.length > 0" @click="selectBundle(bundle)" x-text="bundle.kind === 'adjustment' ? 'Selecionar e revisar ajustes' : 'Usar esta proposta'"></button>
+                                <button type="button" class="brw-text-button" :disabled="suggestionsLoading || items.length > 0" @click="selectBundle(bundle)" x-text="bundle.kind === 'adjustment' ? 'Selecionar e revisar ajustes' : 'Usar esta proposta'"></button>
                             </div>
                         </template>
                     </div>

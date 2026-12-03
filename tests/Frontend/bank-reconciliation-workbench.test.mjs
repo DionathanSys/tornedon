@@ -18,6 +18,41 @@ function workbench(overrides = {}) {
 
 const record = (id, amount_cents, extra = {}) => ({ id, amount_cents, description: 'Conta ' + id, ...extra });
 
+test('carrega cadastros de retenções somente ao escolher a modalidade e reutiliza o resultado', async () => {
+    let calls = 0;
+    const component = workbench({
+        loadExpenseOptions: async () => {
+            calls++;
+            return { categories: { 2: 'Taxas' }, partners: { 3: 'Intermediador' }, cost_centers: {}, result_centers: {} };
+        },
+    });
+    component.init();
+    assert.equal(calls, 0);
+    component.changeType('retained_receipt');
+    assert.equal(calls, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(component.expenseOptionsLoaded, true);
+    assert.equal(component.expenseOptions.partners[3], 'Intermediador');
+    component.changeType('cash_movement');
+    component.changeType('retained_receipt');
+    assert.equal(calls, 1);
+});
+
+test('permite repetir o carregamento dos cadastros de retenções após falha', async () => {
+    let calls = 0;
+    const component = workbench({ loadExpenseOptions: async () => {
+        if (++calls === 1) throw new Error('network');
+        return { categories: {}, partners: {}, cost_centers: {}, result_centers: {} };
+    } });
+    await component.loadExpenseOptions();
+    assert.equal(component.expenseOptionsLoaded, false);
+    assert.equal(component.expenseOptionsLoading, false);
+    assert.match(component.expenseOptionsError, /Não foi possível/);
+    await component.loadExpenseOptions();
+    assert.equal(component.expenseOptionsLoaded, true);
+    assert.equal(component.expenseOptionsError, '');
+});
+
 test('exige categoria compatível com o tipo para parcelas sem classificação', () => {
     for (const type of ['receivable', 'payable']) {
         const component = workbench({
@@ -269,6 +304,38 @@ test('falha de sugestões preserva busca e seleção, permite recuperação e re
     assert.equal(component.suggestions.length, 1);
     assert.match(component.suggestionsWarning, /1 lançamento/);
     assert.equal(component.items[0].id, 1);
+});
+
+test('mantém cartões durante atualização e falha, substituindo-os somente ao receber a nova consulta', async () => {
+    const requests = [];
+    const component = workbench({ loadSuggestions: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) });
+    const suggestion = record(1, 100000, { type: 'receivable' });
+    const bundle = { key: 'old', type: 'receivable', items: [suggestion] };
+    component.suggestions = [suggestion];
+    component.bundles = [bundle];
+    component.state.evaluation_token = 'old-token';
+
+    const refresh = component.loadSuggestions();
+    assert.equal(component.suggestions[0].id, 1);
+    assert.equal(component.bundles[0].key, 'old');
+    assert.equal(component.state.evaluation_token, null);
+    assert.equal(component.canSelectSuggestion(suggestion), false);
+    component.selectBundle(bundle);
+    assert.equal(component.items.length, 0);
+
+    requests[0].reject(new Error('network'));
+    await refresh;
+    assert.equal(component.suggestions[0].id, 1);
+    assert.equal(component.bundles[0].key, 'old');
+    assert.equal(component.suggestionsLoading, false);
+    assert.match(component.suggestionsError, /Não foi possível/);
+
+    const retry = component.loadSuggestions();
+    requests[1].resolve({ records: [record(2, 100000)], bundles: [], evaluation_token: 'new-token', failed_lines: 0 });
+    await retry;
+    assert.equal(component.suggestions[0].id, 2);
+    assert.equal(component.bundles.length, 0);
+    assert.equal(component.state.evaluation_token, 'new-token');
 });
 
 test('resposta atrasada de sugestões não substitui a atualização mais recente', async () => {

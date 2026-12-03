@@ -112,9 +112,9 @@ class FinancialAccount extends Model
     public function getCurrentBalanceAttribute(): float
     {
         $balance = Money::stored($this, 'opening_balance');
-        foreach ($this->cashMovements()->effective()->get(['amount', 'direction']) as $movement) {
-            $balance += Money::stored($movement) * $movement->direction->multiplier();
-        }
+        $balance += (int) $this->cashMovements()->effective()
+            ->selectRaw('COALESCE(SUM(CASE WHEN direction = ? THEN amount ELSE -amount END), 0) as net_amount', ['inflow'])
+            ->toBase()->value('net_amount');
 
         return (float) Money::decimal($balance);
     }

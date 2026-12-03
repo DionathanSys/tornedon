@@ -53,7 +53,9 @@ class LinesRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query) => $query->where('company_id', Filament::getTenant()->id))
+            ->modifyQueryUsing(fn (Builder $query) => $query
+                ->where('company_id', Filament::getTenant()->id)
+                ->with(['cashMovement', 'cashMovements', 'reconciliationGroup']))
             ->columns([
                 TextColumn::make('transaction_date')
                     ->label('Data')

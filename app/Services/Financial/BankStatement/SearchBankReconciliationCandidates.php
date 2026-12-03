@@ -27,7 +27,11 @@ class SearchBankReconciliationCandidates
         $party = $type === 'receivable' ? 'customer' : 'supplier';
         $eligibility = app(BankStatementCandidateEligibilityService::class);
         $query = $movement
-            ? $eligibility->movementsForLine($first)
+            ? $eligibility->movementsForLine($first)->with([
+                'counterpartyPartner',
+                'payablePayment.installment.accountPayable.supplier',
+                'receivablePayment.installment.accountReceivable.customer',
+            ])
             : $eligibility->installmentsForLine($first)->with($parent.'.'.$party);
 
         $search = mb_substr(trim($search), 0, 150);

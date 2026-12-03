@@ -1,9 +1,12 @@
-(function (config) {
+globalThis.bankReconciliationWorkbench = (function (config) {
     return {
         state: config.state,
         bank: config.bank,
         categoryOptions: config.categoryOptions ?? { receivable: {}, payable: {} },
         expenseOptions: config.expenseOptions ?? { categories: {}, partners: {}, cost_centers: {}, result_centers: {} },
+        expenseOptionsLoaded: Boolean(config.expenseOptions),
+        expenseOptionsLoading: false,
+        expenseOptionsError: '',
         results: [],
         search: '',
         page: 1,
@@ -28,6 +31,7 @@
             if (this.bank.valid) {
                 this.load();
                 this.loadSuggestions();
+                if (this.isRetained) this.loadExpenseOptions();
             }
         },
         get items() { return this.state?.items ?? []; },
@@ -116,11 +120,26 @@
             this.state = { ...this.state, type, items: [], exception_reason: '', idempotency_key: type === 'retained_receipt' ? (globalThis.crypto?.randomUUID?.() ?? config.idempotencyKey) : null };
             this.search = '';
             this.load();
+            if (this.isRetained) this.loadExpenseOptions();
+        },
+        async loadExpenseOptions() {
+            if (this.expenseOptionsLoaded || this.expenseOptionsLoading || !config.loadExpenseOptions) return;
+            this.expenseOptionsLoading = true;
+            this.expenseOptionsError = '';
+            try {
+                this.expenseOptions = await config.loadExpenseOptions();
+                this.expenseOptionsLoaded = true;
+            } catch (error) {
+                this.expenseOptionsError = 'Não foi possível carregar os cadastros das despesas retidas.';
+            } finally {
+                this.expenseOptionsLoading = false;
+            }
         },
         isSuggestionSelected(record) {
             return (this.state.type === record.type || (this.isRetained && record.type === 'receivable')) && this.isSelected(record.id);
         },
         canSelectSuggestion(record) {
+            if (this.suggestionsLoading) return false;
             if (this.isRetained) return record.type === 'receivable';
             return !this.items.length || this.state.type === record.type;
         },
@@ -130,7 +149,7 @@
             this.toggle(record);
         },
         selectBundle(bundle) {
-            if (this.items.length) return;
+            if (this.suggestionsLoading || this.items.length) return;
             this.changeType(bundle.type);
             this.state = { ...this.state, type: bundle.type, exception_reason: '', items: bundle.items.map(item => ({
                 ...item, amount: item.suggested_amount, amount_manual: false,
@@ -147,8 +166,6 @@
             this.suggestionsRejected = false;
             this.feedbackError = '';
             this.state = { ...this.state, evaluation_token: null };
-            this.suggestions = [];
-            this.bundles = [];
             try {
                 const response = await config.loadSuggestions();
                 if (request !== this.suggestionsRequest) return;

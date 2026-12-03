@@ -1155,6 +1155,86 @@ OFX;
         $this->assertSame([$this->payableCategory->id], array_keys($options['payable']));
     }
 
+    public function test_import_lines_load_linked_movements_in_batches_when_opening_and_closing_a_modal(): void
+    {
+        $this->user->companies()->attach($this->company, ['role' => 'member', 'is_active' => true]);
+        $this->actingAs($this->user);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($this->company);
+        $this->user->companyAccesses()->create([
+            'company_id' => $this->company->id, 'permissions' => ['cash_movements.access'],
+            'panels' => ['admin' => true], 'navigation' => [],
+        ]);
+        $line = $this->importLine('CREDIT', '100.00', 'modal-query-budget');
+        $lines = collect([$line]);
+        for ($i = 0; $i < 7; $i++) {
+            $lines->push($this->duplicatePendingLine($line, 100));
+        }
+        foreach ($lines as $index => $statementLine) {
+            $movement = $this->createCashMovement(CashMovementDirection::INFLOW, 100);
+            if ($index % 2 === 0) {
+                app(ReconcileBankStatementGroupService::class)->reconcile(
+                    $this->company->id, [$statementLine->id], 'cash_movement', [['id' => $movement->id]], $this->user->id,
+                );
+            } else {
+                $this->resolveService->reconcileWithCashMovement($statementLine, $movement->id, $this->user->id);
+            }
+        }
+
+        $component = Livewire::test(LinesRelationManager::class, [
+            'ownerRecord' => $line->import, 'pageClass' => ViewBankStatementImport::class,
+        ])->assertCanSeeTableRecords($lines);
+
+        DB::enableQueryLog();
+        try {
+            foreach (['open', 'close'] as $step) {
+                DB::flushQueryLog();
+                if ($step === 'open') {
+                    $component->mountTableAction('view_statement_line', $line);
+                } else {
+                    $component->unmountTableAction();
+                }
+                $relationshipQueries = collect(DB::getQueryLog())->filter(fn (array $query): bool => str_starts_with($query['query'], 'select')
+                    && ! str_contains($query['query'], ' as net_amount')
+                    && (str_contains($query['query'], 'from "cash_movements"')
+                        || str_contains($query['query'], 'from "bank_reconciliation_groups"')));
+                // Two queries for the mounted record plus three for the entire table.
+                $this->assertLessThanOrEqual(5, $relationshipQueries->count(), $relationshipQueries->pluck('query')->implode("\n"));
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
+    public function test_workbench_loads_retained_expense_partners_only_when_requested_and_scopes_them_to_the_tenant(): void
+    {
+        $this->user->companies()->attach($this->company, ['role' => 'member', 'is_active' => true]);
+        $this->actingAs($this->user);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($this->company);
+        $this->user->companyAccesses()->create([
+            'company_id' => $this->company->id, 'permissions' => ['cash_movements.access'],
+            'panels' => ['admin' => true], 'navigation' => [],
+        ]);
+        $this->supplier->companies()->attach($this->company, ['type' => 'supplier', 'is_active' => true]);
+        $this->customer->companies()->attach($this->company, ['type' => 'customer', 'is_active' => false]);
+        $line = $this->importLine('CREDIT', '100.00', 'lazy-retained-options');
+        $component = Livewire::test(LinesRelationManager::class, [
+            'ownerRecord' => $line->import, 'pageClass' => ViewBankStatementImport::class,
+        ])->mountTableAction('reconcile_multiple', $line);
+        view()->share('errors', new ViewErrorBag);
+        $html = $component->instance()->getSchemaComponent('mountedActionSchema0.selection')->toHtml();
+        $this->assertStringNotContainsString($this->supplier->name, $html);
+        $this->assertStringNotContainsString('globalThis.bankReconciliationWorkbench', $html);
+        $options = $component->instance()->callSchemaComponentMethod('mountedActionSchema0.selection', 'getRetainedExpenseOptions', []);
+        $this->assertSame([$this->supplier->id => $this->supplier->name], $options['partners']);
+        $this->assertArrayHasKey($this->payableCategory->id, $options['categories']);
+
+        Filament::setTenant(Company::factory()->create());
+        $this->assertSame([], BankReconciliationWorkbench::make('selection')->getRetainedExpenseOptions()['partners']);
+    }
+
     #[DataProvider('reconciliationTypes')]
     public function test_group_classifies_missing_category_before_registering_payment(string $type, string $bankType, string $amount): void
     {

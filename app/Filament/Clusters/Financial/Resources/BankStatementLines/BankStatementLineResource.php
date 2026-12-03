@@ -85,7 +85,7 @@ class BankStatementLineResource extends Resource
     {
         return parent::getEloquentQuery()
             ->where('company_id', Filament::getTenant()->id)
-            ->with(['cashMovement', 'cashMovements', 'import']);
+            ->with(['cashMovement', 'cashMovements', 'reconciliationGroup', 'import']);
     }
 
     public static function getPages(): array

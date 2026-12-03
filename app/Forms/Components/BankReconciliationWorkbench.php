@@ -61,6 +61,8 @@ class BankReconciliationWorkbench extends Field
         ];
     }
 
+    #[ExposedLivewireMethod]
+    #[Renderless]
     public function getRetainedExpenseOptions(): array
     {
         $companyId = Filament::getTenant()->id;

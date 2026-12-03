@@ -73,8 +73,6 @@ class SefazDistributionDocumentResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
-        return auth()->user()?->isActive() && auth()->user()->isSuperAdmin()
-            && auth()->user()->canAccessTenant($record->company)
-            && (int) Filament::getTenant()?->id === (int) $record->company_id;
+        return (new Actions\SefazListingAccess)->canEdit($record);
     }
 }

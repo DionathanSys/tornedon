@@ -2,6 +2,7 @@
 
 namespace App\Filament\Clusters\Financial\Resources\SefazDistributionNsus;
 
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazListingAccess;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\SefazDistributionDocumentResource;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionNsus\Pages\ListSefazDistributionNsus;
 use App\Models\SefazDistributionDocument;
@@ -16,6 +17,7 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use UnitEnum;
 
@@ -46,12 +48,23 @@ class SefazDistributionNsuResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->where('company_id', Filament::getTenant()->id)->with('document')->withCount('receipts');
+        return parent::getEloquentQuery()->where('company_id', Filament::getTenant()->id)
+            ->with('document:id,company_id,document_key,document_number');
     }
 
     public static function table(Table $table): Table
     {
-        return $table->columns([
+        $access = new SefazListingAccess;
+
+        return $table->modifyQueryUsing(function (Builder $query, bool $isResolvingRecord): void {
+            if (! $isResolvingRecord) {
+                $query->select([
+                    'sefaz_distribution_nsus.id', 'company_id', 'nsu', 'schema',
+                    'sefaz_distribution_document_id', 'query_status', 'query_requested_at',
+                    'queried_at', 'last_error',
+                ])->withCount('receipts');
+            }
+        })->columns([
             TextColumn::make('nsu')->label('NSU')->searchable()->sortable()->copyable(),
             TextColumn::make('schema')->label('Schema')->searchable(),
             TextColumn::make('document.document_key')->label('Chave do DF-e')->searchable()->copyable(),
@@ -65,7 +78,7 @@ class SefazDistributionNsuResource extends Resource
             SelectFilter::make('query_status')->label('Consulta')->options(self::statuses()),
         ])->recordActions([
             Action::make('queryXml')->label('Buscar XML')->icon('heroicon-o-arrow-path')
-                ->authorize(fn (SefazDistributionNsu $record): bool => Gate::allows('update', new SefazDistributionDocument(['company_id' => $record->company_id])))
+                ->authorize(fn (SefazDistributionNsu $record): bool => $access->canQueryNsu((int) $record->company_id))
                 ->requiresConfirmation()->modalDescription('Consulta este NSU na SEFAZ. O retorno pode ser um resumo, XML completo ou nenhum documento.')
                 ->action(function (SefazDistributionNsu $record): void {
                     abort_unless((int) $record->company_id === (int) Filament::getTenant()->id, 403);
@@ -76,7 +89,13 @@ class SefazDistributionNsuResource extends Resource
                 ->url(fn (SefazDistributionNsu $record): ?string => $record->sefaz_distribution_document_id ? SefazDistributionDocumentResource::getUrl('view', ['record' => $record->sefaz_distribution_document_id]) : null),
             Action::make('receipts')->label('Recebimentos')->modalSubmitAction(false)->modalCancelActionLabel('Fechar')
                 ->modalContent(fn (SefazDistributionNsu $record) => view('filament.sefaz.nsu-receipts', ['receipts' => $record->receipts()->latest('id')->get()])),
-        ])->defaultSort('nsu', 'desc')->poll('15s');
+        ])->defaultSort('nsu', 'desc')
+            ->poll(function (ListSefazDistributionNsus $livewire): ?string {
+                $records = $livewire->getTableRecords();
+                $records = $records instanceof Collection ? $records : collect($records->items());
+
+                return $records->contains(fn ($record): bool => in_array($record->query_status, ['queued', 'running'], true)) ? '15s' : null;
+            });
     }
 
     public static function statuses(): array

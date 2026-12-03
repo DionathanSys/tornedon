@@ -9,6 +9,16 @@
 - Somente superadministrador ativo com acesso à empresa pode usar **Editar DF-e**. Exige motivo, registra diferenças e valida chave contra o XML e a nota vinculada. Não permite trocar empresa, arquivos, manifestações ou vínculos financeiros por formulário.
 - Repetir NSU/schema/hash não repete efeitos. Conteúdo diferente para o mesmo NSU é preservado e rejeitado para atualização automática.
 
+## Desempenho das listagens
+
+- A lista de DF-es mantém projeção reduzida, sem itens JSON, payload da distribuição, auditorias ou parcelas financeiras. O histórico de NSUs não é carregado nessa listagem.
+- A lista de NSUs carrega somente as colunas da tabela e os campos `id`, `company_id`, `document_key` e `document_number` dos DF-es em uma consulta agrupada. A quantidade de recebimentos usa `withCount` com subconsulta SQL apoiada no índice da FK; não há um `count()` separado por linha.
+- O histórico completo de recebimentos é buscado somente ao abrir a ação correspondente ou o detalhe do documento.
+- Autorizações de edição, busca e links de visualização são calculadas por instância da tabela, com conferência da empresa de cada linha. Não há cache persistente de permissões: cada requisição Livewire revalida os acessos.
+- A atualização automática de 15 segundos ocorre apenas se a página visível contém consultas na fila ou em execução.
+- O índice `(company_id, query_status, nsu)` atende a filtragem por situação com ordenação por NSU. A ordenação sem filtro utiliza o índice único `(company_id, nsu)`.
+- `SefazListingPerformanceTest` compara páginas com 1 e 20 registros, tanto para superadministrador quanto para usuário com papel da empresa, e verifica projeção de dados, renovação de permissões e polling.
+
 ## Implantação
 
 1. Executar as migrations e reiniciar workers após publicar o código.
