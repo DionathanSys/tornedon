@@ -56,6 +56,10 @@ class AccountReceivableInstallmentsTable
                     ->url(fn (AccountReceivableInstallment $record): ?string => $record->accountReceivable
                         ? AccountReceivableResource::getUrl('view', ['record' => $record->accountReceivable])
                         : null),
+                TextColumn::make('financialCategory.full_name')
+                    ->label('Categoria')
+                    ->placeholder('-')
+                    ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('accountReceivable.document_number')
                     ->label('Nº Documento')
                     ->searchable()
@@ -103,10 +107,6 @@ class AccountReceivableInstallmentsTable
                     ->placeholder('-')
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('financialCategory.full_name')
-                    ->label('Categoria')
-                    ->placeholder('-')
-                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('created_at')
                     ->label('Data de Cadastro')
                     ->date('d/m/Y H:i')

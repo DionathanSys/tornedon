@@ -55,6 +55,10 @@ class AccountPayableInstallmentsTable
                     ->url(fn (AccountPayableInstallment $record): ?string => $record->accountPayable
                         ? AccountPayableResource::getUrl('view', ['record' => $record->accountPayable])
                         : null),
+                TextColumn::make('financialCategory.full_name')
+                    ->label('Categoria')
+                    ->placeholder('-')
+                    ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('accountPayable.document_number')
                     ->label('Nº Documento')
                     ->searchable()
@@ -120,10 +124,6 @@ class AccountPayableInstallmentsTable
                     ->date('d/m/Y')
                     ->placeholder('-')
                     ->sortable()
-                    ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('financialCategory.full_name')
-                    ->label('Categoria')
-                    ->placeholder('-')
                     ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('notes')
                     ->label('Observações')
