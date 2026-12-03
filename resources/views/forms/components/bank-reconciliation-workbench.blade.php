@@ -19,6 +19,7 @@
             idempotencyKey: @js((string) \Illuminate\Support\Str::uuid()),
             searchRecords: (type, search, page) => $wire.callSchemaComponentMethod(@js($getKey()), 'searchRecords', { type, search, page }),
             loadSuggestions: () => $wire.callSchemaComponentMethod(@js($getKey()), 'loadSuggestions', {}),
+            loadCompositions: () => $wire.callSchemaComponentMethod(@js($getKey()), 'loadCompositions', {}),
             rejectSuggestions: (evaluationToken) => $wire.callSchemaComponentMethod(@js($getKey()), 'rejectSuggestions', { evaluationToken }),
             submit: () => $wire.callMountedAction(),
         })"
@@ -56,44 +57,58 @@
                         <div class="brw-eyebrow"><x-filament::icon icon="heroicon-o-sparkles" /> Sugestões recomendadas</div>
                         <button type="button" class="brw-text-button" :disabled="suggestionsLoading || !bank.valid" @click="loadSuggestions()">Atualizar sugestões</button>
                     </div>
-                    <p class="brw-muted">Movimentos e contas em aberto, ordenados por compatibilidade. Confira os dados antes de selecionar.</p>
                     <p class="brw-muted" x-show="bank.lines.length > 1">As sugestões correspondem aos lançamentos individuais. Confira a composição e o total da seleção.</p>
                     <p class="brw-muted" x-show="suggestionsLoading" role="status">Consultando sugestões atualizadas…</p>
                     <p class="brw-date-warning" x-show="suggestionsError" x-text="suggestionsError" x-cloak role="alert"></p>
                     <p class="brw-date-warning" x-show="suggestionsWarning" x-text="suggestionsWarning" x-cloak role="alert"></p>
                     <p class="brw-muted" x-show="!suggestionsLoading && !suggestionsError && !suggestionsWarning && !suggestions.length && !bundles.length" x-cloak>Nenhuma sugestão encontrada. Use a busca abaixo para localizar outros registros.</p>
                     <div class="brw-suggestion-list">
-                        <template x-for="suggestion in suggestions" :key="suggestion.type + '-' + suggestion.id">
-                            <button type="button" class="brw-record brw-suggestion" :class="{ 'is-selected': isSuggestionSelected(suggestion) }" role="checkbox" :aria-checked="isSuggestionSelected(suggestion)" :disabled="!canSelectSuggestion(suggestion)" @click="selectSuggestion(suggestion)">
-                                <span class="brw-check" aria-hidden="true" x-text="isSuggestionSelected(suggestion) ? '✓' : '+'"></span>
-                                <span class="brw-record-main">
-                                    <small class="brw-suggestion-origin" x-text="suggestion.origin_label"></small>
-                                    <small class="brw-confidence" :class="'is-' + suggestion.confidence" title="Classificação por critérios de valor, data e identificação; não representa uma probabilidade de acerto." x-text="suggestion.confidence_label"></small>
-                                    <strong x-text="suggestion.party || suggestion.description"></strong>
-                                    <span x-text="suggestion.party ? suggestion.description : 'Registro #' + suggestion.id"></span>
-                                    <small x-text="(suggestion.type === 'cash_movement' ? 'Lançado em ' : 'Vence em ') + (suggestion.date || '—') + ' · #' + suggestion.id"></small>
-                                    <small class="brw-suggestion-reason" x-text="suggestion.reason"></small>
-                                    <template x-for="(evidence, index) in suggestion.evidence" :key="index"><small class="brw-suggestion-reason" x-text="evidence"></small></template>
-                                    <small class="brw-date-warning" x-show="suggestion.ambiguous">Correspondência ambígua: confira as alternativas.</small>
-                                    <small class="brw-date-warning" x-show="suggestion.requires_review && !suggestion.ambiguous">Confira as diferenças antes de conciliar.</small>
-                                    <small x-show="bank.lines.length > 1" x-text="suggestion.bank_reference + (suggestion.statement_line_ids.length > 1 ? ' · Compatível com ' + suggestion.statement_line_ids.length + ' lançamentos' : '')"></small>
-                                </span>
-                                <span class="brw-record-value"><strong x-text="money(suggestion.amount_cents)"></strong><small class="brw-match" x-show="suggestion.exact_match">Mesmo valor do extrato</small><small class="brw-date-warning" x-show="suggestion.date_exception">Data fora da margem</small></span>
-                            </button>
+                        <template x-for="suggestion in visibleSuggestions" :key="suggestion.type + '-' + suggestion.id">
+                            <div class="brw-suggestion-entry">
+                                <button type="button" class="brw-record brw-suggestion" :class="{ 'is-selected': isSuggestionSelected(suggestion) }" role="checkbox" :aria-checked="isSuggestionSelected(suggestion)" :disabled="!canSelectSuggestion(suggestion)" @click="selectSuggestion(suggestion)">
+                                    <span class="brw-check" aria-hidden="true" x-text="isSuggestionSelected(suggestion) ? '✓' : '+'"></span>
+                                    <span class="brw-record-main">
+                                        <small class="brw-suggestion-origin" x-text="suggestion.origin_label"></small>
+                                        <strong x-text="suggestion.party || suggestion.description"></strong>
+                                        <span x-text="(suggestion.party ? suggestion.description + ' · ' : '') + '#' + suggestion.id + ' · ' + (suggestion.type === 'cash_movement' ? 'Lançado em ' : 'Vence em ') + (suggestion.date || '—')"></span>
+                                        <small class="brw-suggestion-reason" x-text="suggestion.summary_reason"></small>
+                                        <small class="brw-date-warning" x-show="suggestion.ambiguous">Correspondência ambígua: confira as alternativas.</small>
+                                        <small class="brw-date-warning" x-show="suggestion.requires_review && !suggestion.ambiguous">Confira as diferenças antes de conciliar.</small>
+                                    </span>
+                                    <span class="brw-record-value"><strong x-text="money(suggestion.amount_cents)"></strong><small class="brw-confidence" :class="'is-' + suggestion.confidence" title="Classificação por critérios de valor, data e identificação; não representa uma probabilidade de acerto." x-text="suggestion.confidence_label"></small><small class="brw-date-warning" x-show="suggestion.date_exception">Data fora da margem</small></span>
+                                </button>
+                                <details class="brw-suggestion-details">
+                                    <summary>Ver motivos e detalhes</summary>
+                                    <p x-text="suggestion.reason"></p>
+                                    <template x-for="(evidence, index) in suggestion.evidence" :key="index"><p x-text="evidence"></p></template>
+                                    <p x-show="bank.lines.length > 1" x-text="suggestion.bank_reference + (suggestion.statement_line_ids.length > 1 ? ' · Compatível com ' + suggestion.statement_line_ids.length + ' lançamentos' : '')"></p>
+                                </details>
+                            </div>
                         </template>
                     </div>
-                    <div class="brw-advanced" x-show="bundles.length && !isRetained" x-cloak>
-                        <div class="brw-eyebrow">Composições, baixas parciais e ajustes</div>
+                    <div class="brw-suggestion-actions">
+                        <button type="button" class="brw-text-button" x-show="suggestions.length > 1" :aria-expanded="suggestionsExpanded" @click="suggestionsExpanded = !suggestionsExpanded" x-text="suggestionsExpanded ? 'Recolher alternativas' : 'Ver outras correspondências (' + (suggestions.length - 1) + ')'"></button>
+                        <button type="button" class="brw-text-button" x-show="!isRetained" :disabled="suggestionsLoading || !bank.valid" :aria-expanded="compositionsExpanded" @click="loadCompositions()" x-text="compositionsLoaded ? (compositionsExpanded ? 'Ocultar composições' : 'Ver composições (' + bundles.length + ')') : 'Buscar composição de várias contas'"></button>
+                    </div>
+                    <div class="brw-advanced" x-show="compositionsExpanded && !isRetained" x-cloak>
+                        <div class="brw-suggestions-heading">
+                            <div class="brw-eyebrow">Composições, baixas parciais e ajustes</div>
+                            <button type="button" class="brw-text-button" :disabled="suggestionsLoading" @click="loadSuggestions(true)">Atualizar composições</button>
+                        </div>
+                        <p class="brw-muted" x-show="compositionsLoaded && !bundles.length">Nenhuma composição com identificação compatível foi encontrada. Use a busca manual para selecionar outros registros.</p>
                         <p class="brw-muted" x-show="items.length">Limpe a seleção para usar uma destas propostas.</p>
                         <template x-for="bundle in bundles" :key="bundle.key">
-                            <div class="brw-bundle">
-                                <div class="brw-row"><strong x-text="bundle.label"></strong><span x-text="bundle.confidence_label"></span></div>
+                            <details class="brw-bundle">
+                                <summary>
+                                    <span><strong x-text="bundle.label"></strong><small x-text="bundle.items[0]?.party || bundle.origin_label"></small></span>
+                                    <span><strong x-text="money(bundle.total_cents)"></strong><small x-text="bundle.confidence_label"></small></span>
+                                </summary>
                                 <p class="brw-muted" x-text="bundle.origin_label"></p>
                                 <p class="brw-muted" x-text="bundle.reason"></p>
                                 <ul><template x-for="item in bundle.items" :key="item.id"><li><span x-text="(item.party || item.description) + ' · #' + item.id"></span><strong x-text="money(Math.round(item.suggested_amount * 100))"></strong></li></template></ul>
                                 <p class="brw-date-warning" x-show="bundle.ambiguous">Existem outras composições possíveis. Confira os registros.</p>
                                 <button type="button" class="brw-text-button" :disabled="suggestionsLoading || items.length > 0" @click="selectBundle(bundle)" x-text="bundle.kind === 'adjustment' ? 'Selecionar e revisar ajustes' : 'Usar esta proposta'"></button>
-                            </div>
+                            </details>
                         </template>
                     </div>
                     <p class="brw-muted" x-show="items.length && suggestions.some(suggestion => suggestion.type !== state.type)" x-cloak>Para selecionar uma sugestão de outra origem, limpe a seleção atual.</p>

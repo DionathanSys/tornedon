@@ -10,7 +10,7 @@ use Illuminate\Validation\ValidationException;
 
 class GetBankReconciliationSuggestions
 {
-    public function get(int $companyId, Collection $selectedLines): array
+    public function get(int $companyId, Collection $selectedLines, bool $includeCompositions = false): array
     {
         $startedAt = hrtime(true);
         $ids = $selectedLines->pluck('id')->unique()->all();
@@ -91,6 +91,11 @@ class GetBankReconciliationSuggestions
                             $dateReason,
                             $presented['party'] ?: 'não informada',
                         ),
+                        'summary_reason' => sprintf('%s; %s %s.',
+                            $amountDifference === 0 ? 'Mesmo valor' : 'Diferença de R$ '.number_format($amountDifference / 100, 2, ',', '.'),
+                            $movement ? 'lançamento' : 'vencimento',
+                            $dateReason,
+                        ),
                         'bank_reference' => sprintf('Extrato #%d · %s · R$ %s', $line->id, $line->transaction_date->format('d/m/Y'), number_format((float) $line->amount, 2, ',', '.')),
                     ];
                 }
@@ -101,7 +106,7 @@ class GetBankReconciliationSuggestions
 
         $advanced = ['bundles' => [], 'truncated' => false];
         $advancedError = false;
-        if ($failed === 0) {
+        if ($includeCompositions && $failed === 0) {
             try {
                 $advanced = app(SuggestBankReconciliationCompositions::class)->suggest($lines);
             } catch (\Throwable $exception) {

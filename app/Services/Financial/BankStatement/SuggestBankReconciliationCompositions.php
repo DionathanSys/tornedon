@@ -43,9 +43,12 @@ class SuggestBankReconciliationCompositions
                 return [
                     ...$presenter->present($record, $lines, $type),
                     'assessment' => $assessment,
+                    'party_key' => $scorer->counterpartyKey($record),
                     'identity_score' => $assessment['points']['tax_document'] + $assessment['points']['reference'] + $assessment['points']['counterparty_name'],
                 ];
-            })->filter(fn (array $candidate): bool => $candidate['assessment']['conflicts'] === []);
+            })->filter(fn (array $candidate): bool => $candidate['assessment']['conflicts'] === []
+                && $candidate['party_key'] !== null
+                && $candidate['identity_score'] >= 25);
             $pool = collect($candidates->all())->sort(fn (array $a, array $b) => ($b['identity_score'] <=> $a['identity_score'])
                 ?: (abs($a['amount_cents'] - $total) <=> abs($b['amount_cents'] - $total)) ?: ($a['id'] <=> $b['id']));
             $limit = max(1, min(60, (int) config('bank_reconciliation.suggestions.composition_candidate_limit', 30)));
@@ -70,10 +73,12 @@ class SuggestBankReconciliationCompositions
                 }
             }
 
-            $eligibleForSum = array_values(array_filter($pool, fn ($candidate) => $candidate['amount_cents'] < $total));
+            $eligibleForSum = collect($pool)->filter(fn ($candidate) => $candidate['amount_cents'] < $total)->groupBy('party_key');
             $maxSize = max(2, min(3, (int) config('bank_reconciliation.suggestions.maximum_composition_size', 3)));
-            foreach ($this->combinations($eligibleForSum, $total, $maxSize) as $items) {
-                $bundles[] = $this->bundle($type, 'combination', $items, $total, 'Composição de '.count($items).' registros', 'A soma dos registros fecha exatamente o valor bancário. Confira as contrapartes e as datas.');
+            foreach ($eligibleForSum as $partyCandidates) {
+                foreach ($this->combinations($partyCandidates->values()->all(), $total, $maxSize) as $items) {
+                    $bundles[] = $this->bundle($type, 'combination', $items, $total, 'Composição de '.count($items).' registros', 'Registros da mesma contraparte, com identificação compatível com o extrato e soma igual ao valor bancário. Confira os documentos e as datas.');
+                }
             }
         }
 
@@ -81,7 +86,7 @@ class SuggestBankReconciliationCompositions
         $combinationCount = $result->where('kind', 'combination')->count();
 
         return [
-            'bundles' => $result->take(max(1, (int) config('bank_reconciliation.suggestions.maximum_advanced_suggestions', 5)))->map(function (array $bundle) use ($combinationCount): array {
+            'bundles' => $result->take(max(1, min(2, (int) config('bank_reconciliation.suggestions.maximum_advanced_suggestions', 2))))->map(function (array $bundle) use ($combinationCount): array {
                 $bundle['ambiguous'] = $bundle['kind'] === 'combination' && $combinationCount > 1;
                 $bundle['confidence_label'] = $bundle['score'] >= 85 ? 'Média confiança' : 'Baixa confiança';
 

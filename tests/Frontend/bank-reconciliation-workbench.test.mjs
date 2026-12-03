@@ -248,14 +248,18 @@ test('encargos inválidos e descontos excessivos bloqueiam confirmação; movime
 test('carrega sugestões e busca manual ao abrir, sem selecionar registros automaticamente', async () => {
     let searches = 0;
     let suggestions = 0;
+    let compositions = 0;
     const component = workbench({
         searchRecords: async () => { searches++; return { records: [], has_more: false }; },
         loadSuggestions: async () => { suggestions++; return { records: [record(1, 100000, { type: 'receivable' })], failed_lines: 0 }; },
+        loadCompositions: async () => { compositions++; return { records: [], bundles: [], failed_lines: 0 }; },
     });
     component.init();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(searches, 1);
     assert.equal(suggestions, 1);
+    assert.equal(compositions, 0);
+    assert.equal(component.compositionsExpanded, false);
     assert.equal(component.suggestions.length, 1);
     assert.equal(component.items.length, 0);
     assert.equal(component.canSubmit, false);
@@ -401,14 +405,86 @@ test('proposta de desconto não pode ser confirmada acidentalmente como baixa pa
 });
 
 test('carrega propostas avançadas e informa limites sem selecionar nada automaticamente', async () => {
-    const component = workbench({ loadSuggestions: async () => ({
+    const component = workbench({ loadCompositions: async () => ({
         records: [], failed_lines: 0, advanced_truncated: true,
         bundles: [{ key: 'receivable:combination:1-2', type: 'receivable', kind: 'combination', items: [record(1, 50000, { suggested_amount: 500 }), record(2, 50000, { suggested_amount: 500 })] }],
     }) });
-    await component.loadSuggestions();
+    await component.loadCompositions();
     assert.equal(component.bundles.length, 1);
     assert.equal(component.items.length, 0);
     assert.match(component.suggestionsWarning, /limitada aos candidatos/);
+});
+
+test('mostra apenas a melhor correspondência e recolhe as alternativas após atualizar', async () => {
+    const component = workbench({ loadSuggestions: async () => ({
+        records: [record(1, 100000), record(2, 100000), record(3, 100000)], failed_lines: 0,
+    }) });
+    await component.loadSuggestions();
+    assert.equal(component.visibleSuggestions.length, 1);
+    assert.equal(component.visibleSuggestions[0].id, 1);
+    component.suggestionsExpanded = true;
+    assert.equal(component.visibleSuggestions.length, 3);
+    await component.loadSuggestions();
+    assert.equal(component.suggestionsExpanded, false);
+    assert.equal(component.visibleSuggestions.length, 1);
+});
+
+test('busca composições sob demanda, limita a duas e reutiliza a consulta ao expandir', async () => {
+    let calls = 0;
+    const component = workbench({ loadCompositions: async () => {
+        calls++;
+        return { records: [record(1, 100000)], bundles: [{ key: 'a' }, { key: 'b' }, { key: 'c' }], failed_lines: 0, evaluation_token: 'compositions-token' };
+    }, loadSuggestions: async () => ({ records: [], failed_lines: 0, evaluation_token: 'individual-token' }) });
+    await component.loadCompositions();
+    assert.equal(calls, 1);
+    assert.equal(component.bundles.length, 2);
+    assert.equal(component.compositionsExpanded, true);
+    assert.equal(component.state.evaluation_token, 'compositions-token');
+    await component.loadCompositions();
+    assert.equal(component.compositionsExpanded, false);
+    await component.loadCompositions();
+    assert.equal(component.compositionsExpanded, true);
+    assert.equal(calls, 1);
+    await component.loadSuggestions();
+    assert.equal(component.compositionsLoaded, false);
+    assert.equal(component.compositionsExpanded, false);
+    assert.equal(component.bundles.length, 0);
+    assert.equal(component.state.evaluation_token, 'individual-token');
+});
+
+test('uma busca de composições atrasada não troca os cartões nem o token de uma atualização mais recente', async () => {
+    let finish;
+    const component = workbench({
+        loadCompositions: () => new Promise(resolve => { finish = resolve; }),
+        loadSuggestions: async () => ({ records: [record(2, 100000)], failed_lines: 0, evaluation_token: 'latest' }),
+    });
+    const old = component.loadCompositions();
+    await component.loadSuggestions();
+    finish({ records: [record(1, 100000)], bundles: [{ key: 'old' }], failed_lines: 0, evaluation_token: 'old' });
+    await old;
+    assert.equal(component.suggestions[0].id, 2);
+    assert.equal(component.bundles.length, 0);
+    assert.equal(component.compositionsExpanded, false);
+    assert.equal(component.state.evaluation_token, 'latest');
+});
+
+test('falha das composições permite repetir a busca e preserva a seleção manual', async () => {
+    let failure = true;
+    const component = workbench({ loadCompositions: async () => {
+        if (failure) throw new Error('network');
+        return { records: [], bundles: [], failed_lines: 0, advanced_error: false, evaluation_token: 'retry' };
+    } });
+    component.toggle(record(7, 100000));
+    await component.loadCompositions();
+    assert.equal(component.compositionsLoaded, false);
+    assert.match(component.suggestionsError, /Não foi possível/);
+    assert.equal(component.items[0].id, 7);
+    failure = false;
+    await component.loadCompositions();
+    assert.equal(component.compositionsLoaded, true);
+    assert.equal(component.compositionsExpanded, true);
+    assert.equal(component.items[0].id, 7);
+    assert.equal(component.state.evaluation_token, 'retry');
 });
 
 test('mantém o identificador da consulta ao escolher outra origem ou composição', async () => {

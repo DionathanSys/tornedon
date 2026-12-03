@@ -2094,17 +2094,19 @@ OFX;
             ['reconciliation_status' => 'ignored'],
         ] as $attributes) {
             $other->update(['company_id' => $line->company_id, 'metadata' => $line->metadata, 'reconciliation_status' => 'pending', ...$attributes]);
-            try {
-                $service->get($this->company->id, collect([$line, $other]));
-                $this->fail('Expected an invalid selection to be rejected.');
-            } catch (ValidationException $exception) {
-                $this->assertArrayHasKey('selection', $exception->errors());
+            foreach ([false, true] as $includeCompositions) {
+                try {
+                    $service->get($this->company->id, collect([$line, $other]), $includeCompositions);
+                    $this->fail('Expected an invalid selection to be rejected.');
+                } catch (ValidationException $exception) {
+                    $this->assertArrayHasKey('selection', $exception->errors());
+                }
             }
         }
         // The passed model is pending, but the persisted record is not.
         DB::table('bank_statement_lines')->where('id', $line->id)->update(['reconciliation_status' => 'reconciled']);
         $this->expectException(ValidationException::class);
-        $service->get($this->company->id, collect([$line]));
+        $service->get($this->company->id, collect([$line]), includeCompositions: true);
     }
 
     public function test_recommendation_failures_are_reported_without_disabling_manual_search(): void
@@ -2179,6 +2181,9 @@ OFX;
             $response = $component->instance()->callSchemaComponentMethod('mountedActionSchema0.selection', 'loadSuggestions', []);
             $this->assertSame($type, $response['records'][0]['type']);
             $this->assertSame($installment->id, $response['records'][0]['id']);
+            $this->assertSame([], $response['bundles']);
+            $advanced = $component->instance()->callSchemaComponentMethod('mountedActionSchema0.selection', 'loadCompositions', []);
+            $this->assertSame($installment->id, $advanced['records'][0]['id']);
             DB::table($installment->getTable())->where('id', $installment->id)->update(['ignored_at' => now()]);
 
             $component->setTableActionData([
@@ -2359,15 +2364,105 @@ OFX;
             ->assertActionNotMounted();
     }
 
+    public function test_opening_recommendations_does_not_run_the_composition_search(): void
+    {
+        $line = $this->importLine('CREDIT', '100.00', 'deferred-compositions');
+        $this->createCashMovement(CashMovementDirection::INFLOW, 100);
+        $this->mock(SuggestBankReconciliationCompositions::class, fn (MockInterface $mock) => $mock->shouldNotReceive('suggest'));
+
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+
+        $this->assertCount(1, $response['records']);
+        $this->assertSame([], $response['bundles']);
+        $this->assertFalse($response['advanced_truncated']);
+        $this->assertFalse($response['advanced_error']);
+        $evaluation = BankReconciliationEvaluation::where('token', $response['evaluation_token'])->sole();
+        $this->assertSame([], $evaluation->recommendations['bundles']);
+    }
+
+    public static function compositionIdentityCases(): array
+    {
+        return [
+            'same registered partner and compatible name' => ['registered', true],
+            'different registered partners with the same name' => ['different_partners', false],
+            'same partner without bank identification' => ['no_identification', false],
+            'same partner with only a weak name match' => ['weak_name', false],
+            'same normalized manual counterparty' => ['manual', true],
+            'document reference without a counterparty' => ['no_party', false],
+            'conflicting tax documents despite matching names' => ['document_conflict', false],
+            'identified counterparty outside the date window' => ['outside_date_window', false],
+        ];
+    }
+
+    #[DataProvider('compositionIdentityCases')]
+    public function test_compositions_require_the_same_identified_counterparty(string $scenario, bool $expected): void
+    {
+        $this->customer->update(['name' => 'José da Silva', 'document_number' => '52998224725']);
+        $this->supplier->update(['name' => 'José da Silva']);
+        $line = $this->importLine('CREDIT', '100.00', 'composition-identity');
+        $line->update(['description' => match ($scenario) {
+            'no_identification' => 'PIX recebido',
+            'weak_name' => 'PIX JOSE',
+            'no_party' => 'PIX NF 1234',
+            'document_conflict' => 'PIX JOSE DA SILVA CPF 111.444.777-35',
+            default => 'PIX JOSE DA SILVA',
+        }]);
+        $attributes = match ($scenario) {
+            'manual' => ['manual_counterparty_name' => 'José da Silva'],
+            'no_party' => ['description' => 'Nota fiscal 1234'],
+            default => ['counterparty_partner_id' => $this->customer->id],
+        };
+        $first = $this->createCashMovement(CashMovementDirection::INFLOW, 40, $attributes);
+        $second = $this->createCashMovement(CashMovementDirection::INFLOW, 60, [
+            ...$attributes,
+            ...match ($scenario) {
+                'different_partners' => ['counterparty_partner_id' => $this->supplier->id],
+                'manual' => ['manual_counterparty_name' => 'JOSE DA SILVA'],
+                'outside_date_window' => ['transaction_date' => '2026-01-01'],
+                default => [],
+            },
+        ]);
+
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
+
+        $this->assertFalse($response['advanced_error']);
+        $combinations = collect($response['bundles'])->where('kind', 'combination');
+        if ($expected) {
+            $this->assertCount(1, $combinations);
+            $this->assertEqualsCanonicalizing([$first->id, $second->id], array_column($combinations->first()['items'], 'id'));
+        } else {
+            $this->assertCount(0, $combinations);
+        }
+    }
+
+    public function test_compositions_return_at_most_two_proposals_and_record_only_those_in_the_evaluation(): void
+    {
+        $line = $this->importLine('CREDIT', '100.00', 'composition-limit');
+        $line->update(['description' => 'PIX JOSE DA SILVA']);
+        foreach ([40, 60, 30, 70, 20, 80] as $amount) {
+            $this->createCashMovement(CashMovementDirection::INFLOW, $amount, ['manual_counterparty_name' => 'José da Silva']);
+        }
+        config(['bank_reconciliation.suggestions.maximum_advanced_suggestions' => 20]);
+
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
+
+        $this->assertCount(2, $response['bundles']);
+        $this->assertTrue($response['bundles'][0]['ambiguous']);
+        $evaluation = BankReconciliationEvaluation::where('token', $response['evaluation_token'])->sole();
+        $this->assertCount(2, $evaluation->recommendations['bundles']);
+    }
+
     #[DataProvider('reconciliationTypes')]
     public function test_advanced_suggestions_find_installment_compositions_and_apply_them_through_the_existing_group_flow(string $type, string $bankType, string $amount): void
     {
+        ($type === 'receivable' ? $this->customer : $this->supplier)->update(['name' => 'José da Silva']);
         $first = $type === 'receivable' ? $this->createReceivableInstallmentForRollback() : $this->createPayableInstallmentForRollback();
         $first->update(['original_amount' => 40, 'due_amount' => 40, 'balance_amount' => 40]);
         $second = $first->replicate();
         $second->fill(['sequence_number' => '02', 'original_amount' => 60, 'due_amount' => 60, 'balance_amount' => 60])->save();
         $line = $this->importLine($bankType, $amount, 'advanced-composition');
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+        $line->update(['description' => 'PIX JOSE DA SILVA']);
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
         $this->assertFalse($response['advanced_error']);
         $bundle = collect($response['bundles'])->firstWhere('kind', 'combination');
         $this->assertNotNull($bundle);
@@ -2375,6 +2470,7 @@ OFX;
         $this->assertEqualsCanonicalizing([$first->id, $second->id], array_column($bundle['items'], 'id'));
         $this->assertSame(10000, $bundle['total_cents']);
         $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertSame($bundle['key'], BankReconciliationEvaluation::where('token', $response['evaluation_token'])->sole()->recommendations['bundles'][0]['key']);
         app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], $type,
             array_map(fn ($item) => ['id' => $item['id'], 'amount' => $item['suggested_amount']], $bundle['items']), $this->user->id);
         $this->assertEquals(0, $first->fresh()->balance_amount);
@@ -2385,11 +2481,12 @@ OFX;
     public function test_advanced_movement_compositions_link_existing_records_without_creating_payments(): void
     {
         $line = $this->importLine('CREDIT', '100.00', 'advanced-movements');
-        $first = $this->createCashMovement(CashMovementDirection::INFLOW, 40);
-        $second = $this->createCashMovement(CashMovementDirection::INFLOW, 60);
+        $line->update(['description' => 'PIX JOSE DA SILVA']);
+        $first = $this->createCashMovement(CashMovementDirection::INFLOW, 40, ['manual_counterparty_name' => 'José da Silva']);
+        $second = $this->createCashMovement(CashMovementDirection::INFLOW, 60, ['manual_counterparty_name' => 'José da Silva']);
         $reversed = $this->createCashMovement(CashMovementDirection::INFLOW, 40, ['reversed_at' => now()]);
         $foreign = $this->createCashMovement(CashMovementDirection::INFLOW, 60, ['company_id' => Company::factory()->create()->id]);
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
         $bundle = collect($response['bundles'])->firstWhere('kind', 'combination');
         $this->assertFalse($response['advanced_error']);
         $this->assertEqualsCanonicalizing([$first->id, $second->id], array_column($bundle['items'], 'id'));
@@ -2403,6 +2500,7 @@ OFX;
 
     public function test_advanced_compositions_support_three_items_and_expose_search_limits(): void
     {
+        $this->supplier->update(['name' => 'José da Silva']);
         $first = $this->createPayableInstallmentForRollback();
         $first->update(['original_amount' => 20, 'due_amount' => 20, 'balance_amount' => 20]);
         foreach ([30, 50] as $index => $amount) {
@@ -2410,12 +2508,13 @@ OFX;
             $copy->fill(['sequence_number' => (string) ($index + 2), 'original_amount' => $amount, 'due_amount' => $amount, 'balance_amount' => $amount])->save();
         }
         $line = $this->importLine('DEBIT', '-100.00', 'advanced-triple');
+        $line->update(['description' => 'PIX JOSE DA SILVA']);
         $service = app(GetBankReconciliationSuggestions::class);
-        $response = $service->get($this->company->id, collect([$line]));
+        $response = $service->get($this->company->id, collect([$line]), includeCompositions: true);
         $this->assertFalse($response['advanced_error']);
         $this->assertCount(3, collect($response['bundles'])->firstWhere('kind', 'combination')['items']);
         config(['bank_reconciliation.suggestions.composition_candidate_limit' => 1]);
-        $response = $service->get($this->company->id, collect([$line]));
+        $response = $service->get($this->company->id, collect([$line]), includeCompositions: true);
         $this->assertTrue($response['advanced_truncated']);
         $this->assertSame([], $response['bundles']);
     }
@@ -2427,7 +2526,7 @@ OFX;
         $installment = $type === 'receivable' ? $this->createReceivableInstallmentForRollback() : $this->createPayableInstallmentForRollback();
         $line = $this->importLine($bankType, $type === 'receivable' ? '40.00' : '-40.00', 'advanced-partial');
         $line->update(['description' => 'PIX JOSE DA SILVA']);
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
         $this->assertFalse($response['advanced_error']);
         $bundle = collect($response['bundles'])->firstWhere('kind', 'partial');
         $this->assertNotNull($bundle);
@@ -2455,7 +2554,7 @@ OFX;
         $installment = $type === 'receivable' ? $this->createReceivableInstallmentForRollback() : $this->createPayableInstallmentForRollback();
         $line = $this->importLine($bankType, $amount, 'advanced-adjustment');
         $line->update(['description' => 'PIX JOSE DA SILVA']);
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
         $this->assertFalse($response['advanced_error']);
         $bundle = collect($response['bundles'])->firstWhere('kind', 'adjustment');
         $this->assertNotNull($bundle);
@@ -2471,9 +2570,10 @@ OFX;
     public function test_advanced_suggestions_match_multiple_bank_lines_to_one_existing_movement(): void
     {
         $line = $this->importLine('CREDIT', '40.00', 'advanced-aggregate');
+        $line->update(['description' => 'PIX JOSE DA SILVA']);
         $other = $this->duplicatePendingLine($line, 60);
-        $movement = $this->createCashMovement(CashMovementDirection::INFLOW, 100);
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line, $other]));
+        $movement = $this->createCashMovement(CashMovementDirection::INFLOW, 100, ['manual_counterparty_name' => 'José da Silva']);
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line, $other]), includeCompositions: true);
         $this->assertFalse($response['advanced_error']);
         $bundle = collect($response['bundles'])->firstWhere('kind', 'aggregate');
         $this->assertSame($movement->id, $bundle['items'][0]['id']);
@@ -2512,7 +2612,7 @@ OFX;
             $mock->shouldReceive('suggest')->once()->andThrow(new \RuntimeException('Composition unavailable'));
         });
 
-        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]));
+        $response = app(GetBankReconciliationSuggestions::class)->get($this->company->id, collect([$line]), includeCompositions: true);
 
         $this->assertTrue($response['advanced_error']);
         $this->assertSame([], $response['bundles']);

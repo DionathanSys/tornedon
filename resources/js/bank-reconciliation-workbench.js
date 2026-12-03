@@ -17,7 +17,10 @@ globalThis.bankReconciliationWorkbench = (function (config) {
         error: '',
         request: 0,
         suggestions: [],
+        suggestionsExpanded: false,
         bundles: [],
+        compositionsLoaded: false,
+        compositionsExpanded: false,
         suggestionsLoading: false,
         suggestionsError: '',
         suggestionsWarning: '',
@@ -35,6 +38,7 @@ globalThis.bankReconciliationWorkbench = (function (config) {
             }
         },
         get items() { return this.state?.items ?? []; },
+        get visibleSuggestions() { return this.suggestionsExpanded ? this.suggestions : this.suggestions.slice(0, 1); },
         get isMovement() { return this.state.type === 'cash_movement'; },
         get isRetained() { return this.state.type === 'retained_receipt'; },
         get categories() { return this.categoryOptions[this.isRetained ? 'receivable' : this.state.type] ?? {}; },
@@ -157,8 +161,17 @@ globalThis.bankReconciliationWorkbench = (function (config) {
                 open_adjustments: bundle.kind === 'adjustment',
             })) };
         },
-        async loadSuggestions() {
-            if (!config.loadSuggestions || !this.bank.valid) return;
+        async loadCompositions() {
+            if (this.suggestionsLoading || this.isRetained || !this.bank.valid) return;
+            if (this.compositionsLoaded) {
+                this.compositionsExpanded = !this.compositionsExpanded;
+                return;
+            }
+            await this.loadSuggestions(true);
+        },
+        async loadSuggestions(includeCompositions = false) {
+            const load = includeCompositions ? config.loadCompositions : config.loadSuggestions;
+            if (!load || !this.bank.valid) return;
             const request = ++this.suggestionsRequest;
             this.suggestionsLoading = true;
             this.suggestionsError = '';
@@ -167,17 +180,20 @@ globalThis.bankReconciliationWorkbench = (function (config) {
             this.feedbackError = '';
             this.state = { ...this.state, evaluation_token: null };
             try {
-                const response = await config.loadSuggestions();
+                const response = await load();
                 if (request !== this.suggestionsRequest) return;
                 this.suggestions = response.records;
-                this.bundles = response.bundles ?? [];
+                this.suggestionsExpanded = false;
+                this.bundles = includeCompositions ? (response.bundles ?? []).slice(0, 2) : [];
+                this.compositionsLoaded = includeCompositions && !response.advanced_error && response.failed_lines === 0;
+                this.compositionsExpanded = includeCompositions;
                 this.state = { ...this.state, evaluation_token: response.evaluation_token ?? null };
                 if (response.failed_lines > 0) {
                     this.suggestionsWarning = 'Não foi possível consultar as sugestões de ' + response.failed_lines
                         + ' lançamento(s). Atualize para tentar novamente.';
                 }
-                if (response.advanced_truncated) this.suggestionsWarning += ' A busca de composições foi limitada aos candidatos mais relevantes. Use a busca manual para conferir outras opções.';
-                if (response.advanced_error) this.suggestionsWarning += ' Não foi possível consultar as composições. Atualize para tentar novamente.';
+                if (includeCompositions && response.advanced_truncated) this.suggestionsWarning += ' A busca de composições foi limitada aos candidatos mais relevantes. Use a busca manual para conferir outras opções.';
+                if (includeCompositions && response.advanced_error) this.suggestionsWarning += ' Não foi possível consultar as composições. Tente buscar novamente ou use a busca manual.';
             } catch (error) {
                 if (request !== this.suggestionsRequest) return;
                 this.suggestionsError = 'Não foi possível carregar as sugestões. Você pode tentar novamente ou usar a busca abaixo.';

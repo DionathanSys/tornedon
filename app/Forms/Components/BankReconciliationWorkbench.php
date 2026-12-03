@@ -95,6 +95,15 @@ class BankReconciliationWorkbench extends Field
 
     #[ExposedLivewireMethod]
     #[Renderless]
+    public function loadCompositions(): array
+    {
+        return app(GetBankReconciliationSuggestions::class)->get(
+            Filament::getTenant()->id, $this->statementLines, includeCompositions: true,
+        );
+    }
+
+    #[ExposedLivewireMethod]
+    #[Renderless]
     public function searchRecords(string $type, string $search = '', int $page = 1): array
     {
         return app(SearchBankReconciliationCandidates::class)->search(

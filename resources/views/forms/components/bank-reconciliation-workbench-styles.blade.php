@@ -59,15 +59,30 @@
     .brw-suggestions-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .brw-suggestions > p { margin-top: 8px; font-size: 11px; }
     .brw-suggestion-list { max-height: 330px; overflow-y: auto; margin-top: 10px; border-radius: 8px; }
+    .brw-suggestion-entry { border-bottom: 1px solid var(--brw-border); background: var(--brw-bg); }
+    .brw-suggestion-entry:last-child { border-bottom: 0; }
+    .brw-suggestion-entry .brw-record { border-bottom: 0; }
+    .brw-suggestion-details { padding: 0 13px 10px; font-size: 11px; color: var(--brw-muted); }
+    .brw-suggestion-details summary { cursor: pointer; color: var(--brw-accent); }
+    .brw-suggestion-details p { margin-top: 6px; }
+    .brw-suggestion-actions { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 10px; }
     .brw-suggestion .brw-suggestion-origin { color: var(--brw-accent); font-weight: 650; margin: 0 0 4px; }
     .brw-suggestion .brw-suggestion-reason { white-space: normal; line-height: 1.5; }
     .brw-suggestion .brw-confidence { display: inline-flex; padding: 2px 6px; margin: 0 0 5px; border-radius: 5px; background: var(--brw-soft); color: var(--brw-muted); font-weight: 600; }
+    .brw-suggestion .brw-record-value > strong { display: block; }
+    .brw-suggestion .brw-record-value > .brw-confidence { margin-top: 4px; }
     .brw-suggestion .brw-confidence.is-high { color: #047857; background: color-mix(in srgb, #10b981 12%, var(--brw-bg)); }
     .brw-suggestion .brw-confidence.is-medium { color: #92400e; background: color-mix(in srgb, #f59e0b 12%, var(--brw-bg)); }
     .dark .brw-suggestion .brw-confidence.is-high { color: #34d399; }
     .dark .brw-suggestion .brw-confidence.is-medium { color: #fbbf24; }
     .brw-advanced { margin-top: 16px; }
     .brw-bundle { margin-top: 10px; padding: 12px; border: 1px solid var(--brw-border); border-radius: 8px; background: var(--brw-bg); }
+    .brw-bundle > summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; font-size: 12px; }
+    .brw-bundle > summary > span:last-child { text-align: right; flex-shrink: 0; }
+    .brw-bundle > summary small { display: block; margin-top: 4px; color: var(--brw-muted); font-size: 11px; }
+    .brw-bundle > summary::before { content: '+'; color: var(--brw-accent); }
+    .brw-bundle[open] > summary::before { content: '−'; }
+    .brw-bundle > summary > span:first-of-type { flex: 1; min-width: 0; }
     .brw-bundle > p { margin: 8px 0; font-size: 11px; }
     .brw-bundle li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 11px; }
     .brw-bundle li > span { min-width: 0; overflow-wrap: anywhere; }

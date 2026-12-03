@@ -16,7 +16,7 @@ return [
         'ambiguity_score_gap' => 10,
         'composition_candidate_limit' => 30,
         'maximum_composition_size' => 3,
-        'maximum_advanced_suggestions' => 5,
+        'maximum_advanced_suggestions' => 2,
     ],
 
     'business_day_scoring' => true,
