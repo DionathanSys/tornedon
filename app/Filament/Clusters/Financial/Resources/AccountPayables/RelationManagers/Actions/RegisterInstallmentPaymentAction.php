@@ -19,6 +19,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Leandrocfe\FilamentPtbrFormFields\Money;
 use Livewire\Component;
@@ -27,8 +28,11 @@ final class RegisterInstallmentPaymentAction
 {
     public static function make(): Action
     {
+        $displayAccess = new ListingPaymentAccess;
+
         return Action::make('register_payment')
-            ->authorize(fn (AccountPayable|AccountPayableInstallment $record) => Filament::auth()->user()?->can($record instanceof AccountPayable ? 'view' : 'update', $record) ?? false)
+            ->authorize(fn (AccountPayable|AccountPayableInstallment $record): bool => $displayAccess->allows($record))
+            ->beforeFormFilled(fn (AccountPayable|AccountPayableInstallment $record) => Gate::authorize($record instanceof AccountPayable ? 'view' : 'update', $record))
             ->disabled(fn (AccountPayable|AccountPayableInstallment $record) => $record instanceof AccountPayable
                 ? $record->status->value === 'cancelled' || ! $record->installments()->open()->exists()
                 : $record->ignored_at || $record->status->value === 'cancelled' || $record->accountPayable?->status->value === 'cancelled' || (float) $record->balance_amount <= 0)
