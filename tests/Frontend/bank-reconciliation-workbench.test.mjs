@@ -18,6 +18,22 @@ function workbench(overrides = {}) {
 
 const record = (id, amount_cents, extra = {}) => ({ id, amount_cents, description: 'Conta ' + id, ...extra });
 
+test('exige categoria compatível com o tipo para parcelas sem classificação', () => {
+    for (const type of ['receivable', 'payable']) {
+        const component = workbench({
+            state: { type, items: [], exception_reason: '' },
+            categoryOptions: { receivable: { 1: 'Receitas' }, payable: { 2: 'Despesas' } },
+        });
+        component.toggle(record(1, 100000, { needs_category: true }));
+        assert.equal(component.canSubmit, false);
+        assert.match(component.status, /categoria financeira/);
+        component.updateReceipt(1, { financial_category_id: type === 'receivable' ? '2' : '1' });
+        assert.equal(component.canSubmit, false);
+        component.updateReceipt(1, { financial_category_id: type === 'receivable' ? '1' : '2' });
+        assert.equal(component.canSubmit, true);
+    }
+});
+
 test('recebimento bruto com retenções fecha pelo líquido sem converter a taxa em desconto', () => {
     const component = workbench({ idempotencyKey: 'request-1', bank: { valid: true, inflow: true, total_cents: 450000, lines: [{ id: 1, amount_cents: 450000 }] } });
     component.changeType('retained_receipt');

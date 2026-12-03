@@ -42,6 +42,7 @@ class ReconcileReceiptWithRetainedExpensesService
             'receipts' => ['required', 'array', 'min:1', 'max:100'],
             'receipts.*.id' => ['required', 'integer', 'min:1'],
             'receipts.*.statement_line_id' => ['nullable', 'integer'],
+            'receipts.*.financial_category_id' => ['nullable', 'integer'],
             'receipts.*.expenses' => ['sometimes', 'array', 'max:100'],
             'receipts.*.expenses.*.financial_category_id' => ['required', 'integer'],
             'receipts.*.expenses.*.supplier_id' => ['nullable', 'integer'],
@@ -104,6 +105,7 @@ class ReconcileReceiptWithRetainedExpensesService
                 $this->ensure($target !== null, 'Parcela indisponível para recebimento.');
                 $service = app(AccountReceivableService::class);
                 $extra = ['financial_account_id' => $accountId, 'user_id' => $userId, 'origin' => 'bank_statement', 'notes' => $receipt['notes']];
+                $extra['financial_category_id'] = $receipt['financial_category_id'];
                 foreach (['interest_amount', 'fine_amount', 'discount_amount'] as $field) {
                     $extra[$field] = Money::decimal($receipt[$field.'_cents']);
                 }
@@ -172,6 +174,7 @@ class ReconcileReceiptWithRetainedExpensesService
             $this->ensure(in_array($lineId, $lineIds, true) && ! isset($keys[$key]), 'Atribua cada parcela uma única vez a cada depósito.');
             $keys[$key] = true;
             $row = ['id' => (int) $receipt['id'], 'statement_line_id' => $lineId, 'notes' => $receipt['notes'] ?? '', 'expenses' => []];
+            $row['financial_category_id'] = isset($receipt['financial_category_id']) ? (int) $receipt['financial_category_id'] : null;
             foreach (['amount', 'interest_amount', 'fine_amount', 'discount_amount'] as $field) {
                 $row[$field.'_cents'] = $this->inputCents($receipt, $field);
             }

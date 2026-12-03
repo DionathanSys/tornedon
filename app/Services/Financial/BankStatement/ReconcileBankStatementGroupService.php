@@ -12,7 +12,9 @@ use App\Models\CashMovement;
 use App\Services\AccountPayable\AccountPayableService;
 use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Audit\AuditRecorder;
+use App\Services\Financial\FinancialClassificationService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 class ReconcileBankStatementGroupService
@@ -67,6 +69,20 @@ class ReconcileBankStatementGroupService
                 } else {
                     $adjustedBalance = $this->cents($target->balance_amount) + $charges['interest_amount'] + $charges['fine_amount'] - $charges['discount_amount'];
                     $this->ensure($amount <= $adjustedBalance, 'O valor distribuído excede o saldo da parcela ajustado por juros, multa e desconto.');
+                    if (! $target->financial_category_id) {
+                        $classification = Validator::make($item, [
+                            'financial_category_id' => ['required', 'integer'],
+                        ], [
+                            'financial_category_id.required' => 'Informe a categoria financeira para cada parcela sem classificação.',
+                        ])->validate();
+                        $categoryId = (int) $classification['financial_category_id'];
+                        $chartAccountId = app(FinancialClassificationService::class)
+                            ->resolveChartAccountIdFromCategoryId($categoryId, $companyId, $type);
+                        $target->update([
+                            'financial_category_id' => $categoryId,
+                            'chart_account_id' => $chartAccountId,
+                        ]);
+                    }
                 }
                 $prepared[] = ['target' => $target, 'remaining' => $amount, 'charges' => $charges, 'adjustments_applied' => false, 'notes' => $item['notes'] ?? null];
             }

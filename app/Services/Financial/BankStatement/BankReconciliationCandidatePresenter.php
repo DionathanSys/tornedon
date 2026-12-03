@@ -28,6 +28,7 @@ class BankReconciliationCandidatePresenter
             'amount_cents' => $amount,
             'exact_match' => $amount === $total,
             'date_exception' => $dateException,
+            'needs_category' => ! $movement && ! $record->financial_category_id,
         ];
     }
 }

@@ -4,6 +4,7 @@
         x-data="{{ file_get_contents(resource_path('js/bank-reconciliation-workbench.js')) }}({
             state: $wire.entangle(@js($getStatePath())),
             bank: @js($getBankSummary()),
+            categoryOptions: @js($getCategoryOptions()),
             expenseOptions: @js($getRetainedExpenseOptions()),
             idempotencyKey: @js((string) \Illuminate\Support\Str::uuid()),
             searchRecords: (type, search, page) => $wire.callSchemaComponentMethod(@js($getKey()), 'searchRecords', { type, search, page }),
@@ -145,6 +146,12 @@
                                 </div>
                                 <button type="button" class="brw-remove" :aria-label="'Remover registro ' + item.id" @click="remove(entryKey(item))"><x-filament::icon icon="heroicon-o-x-mark" /></button>
                               </div>
+                              <template x-if="!isMovement && item.needs_category">
+                                  <div class="brw-adjustment-fields">
+                                      <label><span>Categoria financeira *</span><select :aria-label="'Categoria financeira da parcela ' + item.id" :value="item.financial_category_id || ''" @change="updateReceipt(entryKey(item), { financial_category_id: $event.target.value })"><option value="">Selecione a categoria</option><template x-for="(label, id) in categories" :key="id"><option :value="id" x-text="label" :selected="String(item.financial_category_id) === String(id)"></option></template></select></label>
+                                      <p class="brw-date-warning" x-show="Object.keys(categories).length === 0">Nenhuma categoria disponível para este tipo de lançamento. Cadastre uma categoria ativa para a empresa.</p>
+                                  </div>
+                              </template>
                               <details class="brw-adjustments" x-show="!isMovement" :open="item.open_adjustments" @toggle="item.open_adjustments = $event.target.open">
                                   <summary><span>Juros, multa, desconto e observações</span><small x-show="hasAdjustments(item)" x-text="'Saldo ajustado: ' + money(adjustedBalance(item))"></small></summary>
                                   <div class="brw-adjustment-fields">

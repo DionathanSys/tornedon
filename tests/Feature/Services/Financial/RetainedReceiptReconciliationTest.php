@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Services\Financial;
 
+use App\Enum\Financial\CashMovementDirection;
 use App\Enum\Financial\ChartAccountType;
 use App\Enum\Financial\DreMode;
 use App\Enum\Financial\DreView;
@@ -65,6 +66,19 @@ class RetainedReceiptReconciliationTest extends TestCase
         $this->bank = FinancialAccount::create(['company_id' => $this->company->id, 'name' => 'Banco', 'type' => 'bank', 'opening_balance' => '0.00', 'is_active' => true]);
         $this->revenue = $this->category('1', ChartAccountType::REVENUE);
         $this->expense = $this->category('2', ChartAccountType::EXPENSE);
+    }
+
+    public function test_retained_receipt_can_classify_an_unclassified_receivable(): void
+    {
+        $title = $this->installment();
+        $title->update(['financial_category_id' => null, 'chart_account_id' => null]);
+        $line = $this->line();
+
+        $this->reconcile($line, $title, ['financial_category_id' => $this->revenue->id]);
+
+        $this->assertSame($this->revenue->id, $title->fresh()->financial_category_id);
+        $this->assertSame($this->revenue->chart_account_id, $title->fresh()->chart_account_id);
+        $this->assertSame($this->revenue->id, $line->fresh()->cashMovements->where('direction', CashMovementDirection::INFLOW)->sole()->financial_category_id);
     }
 
     public function test_settles_gross_receipt_and_classified_payable_against_one_net_deposit(): void

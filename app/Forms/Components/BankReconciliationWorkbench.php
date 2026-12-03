@@ -51,6 +51,16 @@ class BankReconciliationWorkbench extends Field
         ];
     }
 
+    public function getCategoryOptions(): array
+    {
+        $companyId = Filament::getTenant()->id;
+
+        return [
+            'receivable' => FinancialCategory::optionsForCompany($companyId, 'receivable'),
+            'payable' => FinancialCategory::optionsForCompany($companyId, 'payable'),
+        ];
+    }
+
     public function getRetainedExpenseOptions(): array
     {
         $companyId = Filament::getTenant()->id;

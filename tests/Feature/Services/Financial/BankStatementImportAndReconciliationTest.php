@@ -12,6 +12,7 @@ use App\Filament\Clusters\Financial\Resources\BankStatementImports\Pages\ListBan
 use App\Filament\Clusters\Financial\Resources\BankStatementImports\Pages\ViewBankStatementImport;
 use App\Filament\Clusters\Financial\Resources\BankStatementImports\RelationManagers\LinesRelationManager;
 use App\Filament\Clusters\Financial\Resources\BankStatementLines\Pages\ListBankStatementLines;
+use App\Forms\Components\BankReconciliationWorkbench;
 use App\Models\AccountPayable;
 use App\Models\AccountPayableInstallment;
 use App\Models\AccountPayableInstallmentPayment;
@@ -1134,6 +1135,76 @@ OFX;
     public static function reconciliationTypes(): array
     {
         return ['receber' => ['receivable', 'CREDIT', '100.00'], 'pagar' => ['payable', 'DEBIT', '-100.00']];
+    }
+
+    public function test_workbench_category_options_are_scoped_to_company_and_transaction_type(): void
+    {
+        $this->actingAs($this->user);
+        Filament::setTenant($this->company);
+        $foreign = $this->receivableCategory->replicate();
+        $foreign->company_id = Company::factory()->create()->id;
+        $foreign->parent_id = null;
+        $foreign->save();
+        $inactive = $this->receivableCategory->replicate();
+        $inactive->is_active = false;
+        $inactive->save();
+
+        $options = BankReconciliationWorkbench::make('selection')->getCategoryOptions();
+
+        $this->assertSame([$this->receivableCategory->id], array_keys($options['receivable']));
+        $this->assertSame([$this->payableCategory->id], array_keys($options['payable']));
+    }
+
+    #[DataProvider('reconciliationTypes')]
+    public function test_group_classifies_missing_category_before_registering_payment(string $type, string $bankType, string $amount): void
+    {
+        $installment = $type === 'receivable' ? $this->createReceivableInstallmentForRollback() : $this->createPayableInstallmentForRollback();
+        $category = $type === 'receivable' ? $this->receivableCategory : $this->payableCategory;
+        $installment->update(['financial_category_id' => null, 'chart_account_id' => null]);
+        $line = $this->importLine($bankType, $amount, 'missing-category');
+        $records = app(SearchBankReconciliationCandidates::class)->search($this->company->id, collect([$line]), $type);
+        $this->assertTrue(collect($records['records'])->firstWhere('id', $installment->id)['needs_category']);
+
+        app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], $type, [
+            ['id' => $installment->id, 'amount' => 100, 'financial_category_id' => (string) $category->id],
+        ], $this->user->id);
+
+        $this->assertSame($category->id, $installment->fresh()->financial_category_id);
+        $this->assertSame($category->id, $line->fresh()->cashMovements->sole()->financial_category_id);
+        $this->assertEquals(0, $installment->fresh()->balance_amount);
+    }
+
+    #[DataProvider('reconciliationTypes')]
+    public function test_group_rejects_missing_foreign_inactive_and_wrong_type_categories_atomically(string $type, string $bankType, string $amount): void
+    {
+        $installment = $type === 'receivable' ? $this->createReceivableInstallmentForRollback() : $this->createPayableInstallmentForRollback();
+        $category = $type === 'receivable' ? $this->receivableCategory : $this->payableCategory;
+        $wrongType = $type === 'receivable' ? $this->payableCategory : $this->receivableCategory;
+        $foreign = $category->replicate();
+        $foreign->company_id = Company::factory()->create()->id;
+        $foreign->parent_id = null;
+        $foreign->save();
+        $inactive = $category->replicate();
+        $inactive->is_active = false;
+        $inactive->save();
+        $installment->update(['financial_category_id' => null, 'chart_account_id' => null]);
+        $line = $this->importLine($bankType, $amount, 'invalid-category');
+
+        foreach ([null, $foreign->id, $inactive->id, $wrongType->id, 999999] as $categoryId) {
+            try {
+                app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], $type, [
+                    ['id' => $installment->id, 'amount' => 100, 'financial_category_id' => $categoryId],
+                ], $this->user->id);
+                $this->fail('A categoria inválida deveria impedir a conciliação.');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('financial_category_id', $e->errors());
+            }
+            $this->assertNull($installment->fresh()->financial_category_id);
+            $this->assertEquals(100, $installment->fresh()->balance_amount);
+            $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+            $this->assertDatabaseCount('cash_movements', 0);
+            $this->assertDatabaseCount('bank_reconciliation_groups', 0);
+        }
     }
 
     #[DataProvider('reconciliationTypes')]

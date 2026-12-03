@@ -2,6 +2,7 @@
     return {
         state: config.state,
         bank: config.bank,
+        categoryOptions: config.categoryOptions ?? { receivable: {}, payable: {} },
         expenseOptions: config.expenseOptions ?? { categories: {}, partners: {}, cost_centers: {}, result_centers: {} },
         results: [],
         search: '',
@@ -32,6 +33,10 @@
         get items() { return this.state?.items ?? []; },
         get isMovement() { return this.state.type === 'cash_movement'; },
         get isRetained() { return this.state.type === 'retained_receipt'; },
+        get categories() { return this.categoryOptions[this.isRetained ? 'receivable' : this.state.type] ?? {}; },
+        get pendingCategories() {
+            return !this.isMovement && this.items.some(item => item.needs_category && !Object.hasOwn(this.categories, item.financial_category_id));
+        },
         entryKey(item) { return this.isRetained ? `${item.id}:${item.statement_line_id}` : item.id; },
         itemCents(item) { return this.isRetained ? item.gross_cents : Math.round(Number(item.amount || 0) * 100); },
         expenseTotal(item) { return (item.expenses ?? []).reduce((sum, expense) => sum + (expense.amount_cents ?? 0), 0); },
@@ -66,7 +71,7 @@
         },
         get canSubmit() {
             return this.bank.valid && this.items.length > 0 && this.difference === 0
-                && this.validAmounts && (!this.needsReason || Boolean(this.state.exception_reason?.trim()))
+                && this.validAmounts && !this.pendingCategories && (!this.needsReason || Boolean(this.state.exception_reason?.trim()))
                 && (!this.isRetained || (this.retainedTotal > 0 && this.linesBalanced));
         },
         get linesBalanced() {
@@ -76,6 +81,7 @@
         get status() {
             if (!this.bank.valid) return 'Selecione lançamentos pendentes da mesma conta e direção.';
             if (!this.items.length) return 'Selecione os registros do sistema que correspondem ao extrato.';
+            if (this.pendingCategories) return 'Selecione a categoria financeira de cada parcela sem classificação.';
             if (this.isRetained && !this.validAmounts) return 'Confira o bruto e as despesas: valor positivo, categoria e favorecido são obrigatórios.';
             if (this.isRetained && this.retainedTotal === 0) return 'Informe a natureza e a categoria de ao menos uma despesa retida.';
             if (this.isRetained && this.difference === 0 && !this.linesBalanced) return 'Atribua os recebimentos e despesas para fechar cada depósito individualmente.';
