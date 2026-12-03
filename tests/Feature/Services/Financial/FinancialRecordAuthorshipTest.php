@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\Services\Financial;
 
-use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\ListAccountPayables;
+use App\Filament\Clusters\Financial\Resources\AccountPayableInstallments\Pages\ListAccountPayableInstallments;
 use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Models\AccountPayable;
 use App\Models\AccountReceivable;
@@ -159,8 +159,8 @@ class FinancialRecordAuthorshipTest extends TestCase
 
     public function test_history_modal_renders_and_authorship_columns_are_available(): void
     {
-        $title = $this->workflow(true)[0];
-        $page = Livewire::test(ListAccountPayables::class)
+        $title = $this->workflow(true)[1];
+        $page = Livewire::test(ListAccountPayableInstallments::class)
             ->set('activeTab', 'all')
             ->assertCanSeeTableRecords([$title])
             ->assertTableColumnExists('created_by_name')

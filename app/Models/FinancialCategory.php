@@ -79,6 +79,38 @@ class FinancialCategory extends Model
         return $query->where('is_active', true);
     }
 
+    public function scopeWithHierarchy(Builder $query): Builder
+    {
+        return $query->afterQuery(function (Collection $categories): Collection {
+            $byId = $categories->keyBy('id');
+            $pending = $categories;
+            $missing = [];
+
+            while ($pending->isNotEmpty()) {
+                $parentIds = $pending->pluck('parent_id')->filter()->unique()
+                    ->reject(fn ($id) => $byId->has($id) || isset($missing[$id]));
+
+                if ($parentIds->isEmpty()) {
+                    break;
+                }
+
+                $pending = static::query()->whereIn('id', $parentIds)->get(['id', 'parent_id', 'name']);
+                foreach ($parentIds as $id) {
+                    $missing[$id] = true;
+                }
+                foreach ($pending as $parent) {
+                    $byId->put($parent->id, $parent);
+                }
+            }
+
+            foreach ($byId as $category) {
+                $category->setRelation('parent', $byId->get($category->parent_id));
+            }
+
+            return $categories;
+        });
+    }
+
     public function scopeLeaves(Builder $query): Builder
     {
         return $query->whereDoesntHave('children');

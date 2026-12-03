@@ -110,24 +110,19 @@ class FinancialTitleWorkspaceTest extends TestCase
         return Livewire::test(RecordAttachments::class, ['module' => $record instanceof AccountPayable ? 'account_payables' : 'account_receivables', 'recordId' => $record->id, ...$options]);
     }
 
-    public function test_titles_can_be_ignored_restored_and_deleted_through_the_bpo_list(): void
+    public function test_legacy_title_lists_redirect_to_installments(): void
     {
         $payable = $this->title();
         $receivable = $this->title(false);
         $this->authenticate();
-        foreach ([[$payable, ListPayables::class], [$receivable, ListReceivables::class]] as [$record, $page]) {
-            Livewire::test($page)->assertActionExists(TestAction::make('financial_history')->table($record))
-                ->assertTableColumnExists('created_by_name')->assertTableColumnExists('updated_by_name')
-                ->callAction(TestAction::make('ignore_financial')->table($record), data: ['reason' => 'Título desconsiderado para revisão'])->assertHasNoActionErrors();
-            $this->assertSame(2, $record->installments()->whereNotNull('ignored_at')->count());
-            Livewire::test($page)->set('activeTab', 'ignored')->callAction(TestAction::make('restore_consideration')->table($record), data: ['reason' => 'Revisão concluída para considerar novamente'])->assertHasNoActionErrors();
-            $this->assertSame(0, $record->installments()->whereNotNull('ignored_at')->count());
-            Livewire::test($page)->callAction(TestAction::make('delete')->table($record))->assertHasNoActionErrors();
-            $this->assertDatabaseMissing($record->getTable(), ['id' => $record->id]);
+        foreach ([[ListPayables::class, AccountPayableInstallmentResource::class], [ListReceivables::class, AccountReceivableInstallmentResource::class]] as [$page, $resource]) {
+            Livewire::test($page)->assertRedirect($resource::getUrl('index'));
         }
+        $this->assertSame(2, $payable->installments()->count());
+        $this->assertSame(2, $receivable->installments()->count());
     }
 
-    public function test_bulk_delete_checks_every_record_and_rolls_back_an_unauthorized_selection(): void
+    public function test_title_list_redirect_does_not_change_records_with_restricted_delete_permissions(): void
     {
         $own = $this->title();
         $other = $this->title();
@@ -135,12 +130,12 @@ class FinancialTitleWorkspaceTest extends TestCase
         $role = $this->teams->saveRole($this->owner, $this->company, ['name' => 'Exclusão própria', 'panels' => ['bpo'], 'permissions' => ['account_payables.view' => 'company', 'account_payables.delete' => 'own']]);
         $this->teams->assign($this->owner, $this->company, $this->user, [$role->id], $this->engagementId);
         $this->authenticate();
-        Livewire::test(ListPayables::class)->selectTableRecords([$own->id, $other->id])->callAction(TestAction::make('delete')->table()->bulk())->assertForbidden();
+        Livewire::test(ListPayables::class)->assertRedirect(AccountPayableInstallmentResource::getUrl('index'));
         $this->assertDatabaseHas($own->getTable(), ['id' => $own->id]);
         $this->assertDatabaseHas($other->getTable(), ['id' => $other->id]);
     }
 
-    public function test_title_listing_keeps_admin_filters_columns_and_bounded_authorization_queries(): void
+    public function test_legacy_title_listing_redirects_without_loading_title_rows(): void
     {
         for ($i = 0; $i < 15; $i++) {
             $this->title();
@@ -148,7 +143,7 @@ class FinancialTitleWorkspaceTest extends TestCase
         $this->authenticate();
         DB::enableQueryLog();
         DB::flushQueryLog();
-        Livewire::test(ListPayables::class)->assertTableColumnExists('paid_amount')->assertTableColumnExists('bank_slip_number')->assertCountTableRecords(15);
+        Livewire::test(ListPayables::class)->assertRedirect(AccountPayableInstallmentResource::getUrl('index'));
         $queries = DB::getQueryLog();
         DB::disableQueryLog();
         $this->assertLessThan(500, count($queries), 'Consultas na listagem: '.count($queries));

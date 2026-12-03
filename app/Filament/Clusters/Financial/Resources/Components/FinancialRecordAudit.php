@@ -47,7 +47,15 @@ final class FinancialRecordAudit
         }
 
         $table->columns($columns->values()->all())
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['createdBy:id,name', 'updatedBy:id,name']));
+            ->modifyQueryUsing(function (Builder $query, Table $table): Builder {
+                foreach (['created_by_name' => 'createdBy', 'updated_by_name' => 'updatedBy'] as $column => $relation) {
+                    if (! $table->getColumn($column)->isToggledHidden()) {
+                        $query->with($relation.':id,name');
+                    }
+                }
+
+                return $query;
+            });
 
         $actions = $table->getRecordActions();
         foreach ($actions as $action) {
