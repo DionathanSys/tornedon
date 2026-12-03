@@ -3,7 +3,6 @@
 namespace App\Services\Fiscal\Sefaz;
 
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
@@ -27,13 +26,13 @@ class SefazDistributionDocumentParser
      */
     public function parse(DfeDistributionDocument $document): array
     {
-        $dom = new DOMDocument;
-
-        if (! @$dom->loadXML($document->xml)) {
+        try {
+            $identity = (new NfeXmlIdentity)->parse($document->xml);
+        } catch (\InvalidArgumentException $exception) {
             return [
                 'is_full_xml' => false,
                 'is_summary_xml' => false,
-                'document_key' => $document->accessKey,
+                'document_key' => null,
                 'issuer_document' => null,
                 'recipient_document' => null,
                 'issuer_name' => null,
@@ -45,40 +44,39 @@ class SefazDistributionDocumentParser
                 'payload' => [
                     'schema' => $document->schema,
                     'parse_error' => 'invalid_xml',
+                    'message' => $exception->getMessage(),
                 ],
             ];
         }
 
-        $xpath = new DOMXPath($dom);
-        $root = $dom->documentElement;
-        $rootName = $root?->localName ?? '';
-
-        $isFullXml = in_array($rootName, ['procNFe', 'nfeProc', 'NFe'], true)
-            || $xpath->query('//*[local-name()="infNFe"]')->length > 0;
+        $xpath = $identity['xpath'];
+        $root = $identity['context'];
+        $rootName = $identity['root'];
+        $isFullXml = $identity['full'];
         $isSummaryXml = $rootName === 'resNFe';
 
-        $issuerDocument = $this->firstText($xpath, '//*[local-name()="emit"]/*[local-name()="CNPJ"]')
-            ?? $this->firstText($xpath, '//*[local-name()="emit"]/*[local-name()="CPF"]');
+        $issuerDocument = $this->firstText($xpath, './nfe:emit/nfe:CNPJ', $root)
+            ?? $this->firstText($xpath, './nfe:emit/nfe:CPF', $root);
 
         if ($issuerDocument === null && $isSummaryXml) {
-            $issuerDocument = $this->firstText($xpath, './*[local-name()="CNPJ"]', $root);
+            $issuerDocument = $this->firstText($xpath, './nfe:CNPJ', $root);
         }
 
-        $recipientDocument = $this->firstText($xpath, '//*[local-name()="dest"]/*[local-name()="CNPJ"]')
-            ?? $this->firstText($xpath, '//*[local-name()="dest"]/*[local-name()="CPF"]');
+        $recipientDocument = $this->firstText($xpath, './nfe:dest/nfe:CNPJ', $root)
+            ?? $this->firstText($xpath, './nfe:dest/nfe:CPF', $root);
 
-        $issuedAt = $this->firstText($xpath, '//*[local-name()="dhEmi"]')
-            ?? $this->firstText($xpath, '//*[local-name()="dEmi"]');
+        $issuedAt = $this->firstText($xpath, $isFullXml ? './nfe:ide/nfe:dhEmi' : './nfe:dhEmi', $root)
+            ?? $this->firstText($xpath, './nfe:ide/nfe:dEmi', $root);
 
-        $documentKey = $document->accessKey ?? $this->extractAccessKeyFromDom($xpath);
+        $documentKey = $identity['key'];
 
         $payload = [
             'schema' => $document->schema,
             'root' => $rootName,
-            'tp_nf' => $this->firstText($xpath, '//*[local-name()="tpNF"]'),
-            'situacao' => $this->firstText($xpath, '//*[local-name()="cSitNFe"]'),
-            'protocolo' => $this->firstText($xpath, '//*[local-name()="nProt"]'),
-            'received_at' => $this->firstText($xpath, '//*[local-name()="dhRecbto"]'),
+            'tp_nf' => $this->firstText($xpath, './nfe:ide/nfe:tpNF', $root),
+            'situacao' => $this->firstText($xpath, './nfe:cSitNFe', $root),
+            'protocolo' => $isFullXml ? $this->firstText($xpath, "/nfe:{$rootName}/nfe:protNFe/nfe:infProt/nfe:nProt") : null,
+            'received_at' => $isFullXml ? $this->firstText($xpath, "/nfe:{$rootName}/nfe:protNFe/nfe:infProt/nfe:dhRecbto") : null,
         ];
 
         return [
@@ -87,13 +85,13 @@ class SefazDistributionDocumentParser
             'document_key' => $documentKey,
             'issuer_document' => $this->normalizeDocument($issuerDocument),
             'recipient_document' => $this->normalizeDocument($recipientDocument),
-            'issuer_name' => $this->firstText($xpath, '//*[local-name()="emit"]/*[local-name()="xNome"]')
-                ?? ($isSummaryXml ? $this->firstText($xpath, './*[local-name()="xNome"]', $root) : null),
-            'document_number' => $this->firstText($xpath, '//*[local-name()="nNF"]'),
-            'document_series' => $this->firstText($xpath, '//*[local-name()="serie"]'),
+            'issuer_name' => $this->firstText($xpath, './nfe:emit/nfe:xNome', $root)
+                ?? ($isSummaryXml ? $this->firstText($xpath, './nfe:xNome', $root) : null),
+            'document_number' => $this->firstText($xpath, './nfe:ide/nfe:nNF', $root) ?? (ltrim(substr($documentKey, 25, 9), '0') ?: '0'),
+            'document_series' => $this->firstText($xpath, './nfe:ide/nfe:serie', $root) ?? (ltrim(substr($documentKey, 22, 3), '0') ?: '0'),
             'issued_at' => $issuedAt,
-            'total_amount' => $this->normalizeDecimal($this->firstText($xpath, '//*[local-name()="vNF"]')),
-            'items' => $isFullXml ? $this->parseItems($xpath) : null,
+            'total_amount' => $this->normalizeDecimal($this->firstText($xpath, $isFullXml ? './nfe:total/nfe:ICMSTot/nfe:vNF' : './nfe:vNF', $root)),
+            'items' => $isFullXml ? $this->parseItems($xpath, $root) : null,
             'payload' => $payload,
         ];
     }
@@ -101,51 +99,33 @@ class SefazDistributionDocumentParser
     /**
      * @return array<int,array<string,mixed>>
      */
-    private function parseItems(DOMXPath $xpath): array
+    private function parseItems(DOMXPath $xpath, DOMElement $context): array
     {
         $items = [];
 
         /** @var DOMElement $det */
-        foreach ($xpath->query('//*[local-name()="det"]') as $det) {
-            $product = $this->firstElement($xpath, './*[local-name()="prod"]', $det);
+        foreach ($xpath->query('./nfe:det', $context) as $det) {
+            $product = $this->firstElement($xpath, './nfe:prod', $det);
             if (! $product instanceof DOMElement) {
                 continue;
             }
 
             $items[] = [
                 'line' => $det->getAttribute('nItem') !== '' ? (int) $det->getAttribute('nItem') : null,
-                'product_code' => $this->firstText($xpath, './*[local-name()="cProd"]', $product),
-                'ean' => $this->firstText($xpath, './*[local-name()="cEAN"]', $product),
-                'description' => $this->firstText($xpath, './*[local-name()="xProd"]', $product),
-                'ncm' => $this->firstText($xpath, './*[local-name()="NCM"]', $product),
-                'cest' => $this->firstText($xpath, './*[local-name()="CEST"]', $product),
-                'cfop' => $this->firstText($xpath, './*[local-name()="CFOP"]', $product),
-                'unit' => $this->firstText($xpath, './*[local-name()="uCom"]', $product),
-                'quantity' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="qCom"]', $product)),
-                'unit_value' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vUnCom"]', $product)),
-                'total_value' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vProd"]', $product)),
+                'product_code' => $this->firstText($xpath, './nfe:cProd', $product),
+                'ean' => $this->firstText($xpath, './nfe:cEAN', $product),
+                'description' => $this->firstText($xpath, './nfe:xProd', $product),
+                'ncm' => $this->firstText($xpath, './nfe:NCM', $product),
+                'cest' => $this->firstText($xpath, './nfe:CEST', $product),
+                'cfop' => $this->firstText($xpath, './nfe:CFOP', $product),
+                'unit' => $this->firstText($xpath, './nfe:uCom', $product),
+                'quantity' => $this->normalizeDecimal($this->firstText($xpath, './nfe:qCom', $product)),
+                'unit_value' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vUnCom', $product)),
+                'total_value' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vProd', $product)),
             ];
         }
 
         return $items;
-    }
-
-    private function extractAccessKeyFromDom(DOMXPath $xpath): ?string
-    {
-        $chave = $this->firstText($xpath, '//*[local-name()="chNFe"]');
-        if (is_string($chave) && preg_match('/\d{44}/', $chave) === 1) {
-            return $chave;
-        }
-
-        $infNFe = $this->firstElement($xpath, '//*[local-name()="infNFe"]');
-        if ($infNFe instanceof DOMElement) {
-            $id = $infNFe->getAttribute('Id');
-            if (preg_match('/NFe(\d{44})/', $id, $matches) === 1) {
-                return $matches[1];
-            }
-        }
-
-        return null;
     }
 
     private function firstText(DOMXPath $xpath, string $expression, ?DOMElement $context = null): ?string

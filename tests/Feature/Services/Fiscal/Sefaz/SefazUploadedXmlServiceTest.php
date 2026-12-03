@@ -48,7 +48,7 @@ class SefazUploadedXmlServiceTest extends TestCase
         $this->assertTrue($record->full_xml_available);
         $this->assertSame(Status::FULL_XML_AVAILABLE, $record->status);
         $this->assertSame(ImportStatus::READY_TO_IMPORT, $record->import_status);
-        $this->assertSame(ManifestationStatus::ACCEPTED, $record->manifestation_status);
+        $this->assertSame(ManifestationStatus::PENDING, $record->manifestation_status);
         $this->assertSame('procNFe_v4.00.xsd', $record->schema);
         $this->assertNotNull($record->full_xml_path);
         Storage::disk('local')->assertExists($record->full_xml_path);
@@ -122,7 +122,7 @@ class SefazUploadedXmlServiceTest extends TestCase
             ['empty', 'O arquivo XML enviado está vazio.'],
             ['malformed', 'O arquivo enviado não contém um XML válido.'],
             ['unsupported', 'O arquivo enviado não é um XML de NF-e ou resumo de NF-e compatível com a inbox de DF-e.'],
-            ['missing_key', 'O XML não contém uma chave de acesso de NF-e válida com 44 dígitos.'],
+            ['missing_key', 'Id da infNFe inválido.'],
             ['other_recipient', 'O CNPJ do destinatário do XML não corresponde ao CNPJ da empresa ativa. Selecione a empresa destinatária para enviar este XML.'],
             ['missing_recipient', 'O CNPJ do destinatário do XML não corresponde ao CNPJ da empresa ativa. Selecione a empresa destinatária para enviar este XML.'],
             ['invalid_company', 'A empresa ativa não possui um CNPJ válido cadastrado.'],
@@ -191,6 +191,7 @@ class SefazUploadedXmlServiceTest extends TestCase
       </total>
     </infNFe>
   </NFe>
+  <protNFe><infProt><chNFe>42260445790457000185557000000000201122876237</chNFe></infProt></protNFe>
 </procNFe>
 XML;
     }
@@ -205,6 +206,7 @@ XML;
       <dest><CNPJ>12345678000199</CNPJ><xNome>Outro Destinatario</xNome></dest>
     </infNFe>
   </NFe>
+  <protNFe><infProt><chNFe>35260412345678000199550010000003211000000321</chNFe></infProt></protNFe>
 </procNFe>
 XML;
     }

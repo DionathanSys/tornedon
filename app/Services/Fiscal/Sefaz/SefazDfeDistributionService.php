@@ -22,15 +22,10 @@ class SefazDfeDistributionService
 
     private const SOAP_ACTION = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe/nfeDistDFeInteresse';
 
-    private readonly SefazDfeDocumentClassifier $documentClassifier;
-
     public function __construct(
         private readonly NfeConfigService $nfeConfigService,
         private readonly CompanySefazCertificateService $certificateService,
-        ?SefazDfeDocumentClassifier $documentClassifier = null,
-    ) {
-        $this->documentClassifier = $documentClassifier ?? new SefazDfeDocumentClassifier(new SefazDistributionDocumentParser);
-    }
+    ) {}
 
     public function distribute(Company $company, string $mode, string $value): DfeDistributionResult
     {
@@ -153,10 +148,6 @@ class SefazDfeDistributionService
                 accessKey: $this->extractAccessKey($xml),
             );
 
-            if ($company instanceof Company && ! $this->documentClassifier->isTakenBy($company, $distributedDocument)) {
-                continue;
-            }
-
             $documents[] = $distributedDocument;
         }
 
@@ -270,10 +261,10 @@ class SefazDfeDistributionService
 
     private function extractAccessKey(string $xml): ?string
     {
-        if (preg_match('/\b\d{44}\b/', $xml, $matches) !== 1) {
+        try {
+            return (new NfeXmlIdentity)->parse($xml)['key'];
+        } catch (\InvalidArgumentException) {
             return null;
         }
-
-        return $matches[0];
     }
 }

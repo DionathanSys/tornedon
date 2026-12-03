@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Services\Fiscal\Sefaz;
 
+use App\Enum\FiscalDocument\DocumentModel;
+use App\Enum\FiscalDocument\OperationType;
 use App\Enum\Payment\Condition;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Enum\SefazDistributionDocument\ImportStatus;
@@ -9,11 +11,13 @@ use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Enum\SefazDistributionDocument\Status;
 use App\Models\Company;
 use App\Models\FiscalDocument;
+use App\Models\Partner;
 use App\Models\Product;
 use App\Models\ProductAlternativeUnit;
 use App\Models\SefazDistributionDocument;
 use App\Models\User;
 use App\Services\Fiscal\Sefaz\GenerateSefazDistributionPayableAction;
+use App\Services\Fiscal\Sefaz\SefazDistributionDocumentService;
 use App\Services\Fiscal\Sefaz\SefazDistributionFiscalDocumentImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
@@ -138,11 +142,11 @@ class SefazDistributionFiscalDocumentImportServiceTest extends TestCase
             'status' => \App\Enum\FiscalDocument\Status::PENDING,
             'issued_at' => now()->toDateString(),
             'movement_at' => now()->toDateString(),
-            'document_type' => \App\Enum\FiscalDocument\DocumentModel::NFE,
+            'document_type' => DocumentModel::NFE,
             'document_key' => '35260412345678000199550010000003211000000321',
             'document_number' => '321',
             'document_series' => '1',
-            'operation_type' => \App\Enum\FiscalDocument\OperationType::ENTRADA,
+            'operation_type' => OperationType::ENTRADA,
             'pending' => true,
             'confirmed' => false,
             'canceled' => false,
@@ -401,9 +405,9 @@ class SefazDistributionFiscalDocumentImportServiceTest extends TestCase
         ]);
     }
 
-    private function seedSupplierPartner(Company $company, User $user): \App\Models\Partner
+    private function seedSupplierPartner(Company $company, User $user): Partner
     {
-        return app(\App\Services\Fiscal\Sefaz\SefazDistributionDocumentService::class)
+        return app(SefazDistributionDocumentService::class)
             ->resolveOrCreatePartner($company, '12345678000199', 'Fornecedor Teste');
     }
 
@@ -475,6 +479,7 @@ class SefazDistributionFiscalDocumentImportServiceTest extends TestCase
   </NFe>
   <protNFe>
     <infProt>
+      <chNFe>35260412345678000199550010000003211000000321</chNFe>
       <nProt>135260000000001</nProt>
       <dhRecbto>2026-04-19T10:05:00-03:00</dhRecbto>
     </infProt>

@@ -14,6 +14,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
 
 class SefazDistributionDocumentResource extends Resource
@@ -63,5 +64,17 @@ class SefazDistributionDocumentResource extends Resource
             'index' => ListSefazDistributionDocuments::route('/'),
             'view' => ViewSefazDistributionDocument::route('/{record}'),
         ];
+    }
+
+    public static function getRelations(): array
+    {
+        return [RelationManagers\ReceiptsRelationManager::class];
+    }
+
+    public static function canEdit(Model $record): bool
+    {
+        return auth()->user()?->isActive() && auth()->user()->isSuperAdmin()
+            && auth()->user()->canAccessTenant($record->company)
+            && (int) Filament::getTenant()?->id === (int) $record->company_id;
     }
 }

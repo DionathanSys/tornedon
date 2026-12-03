@@ -205,6 +205,7 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
       </total>
     </infNFe>
   </NFe>
+  <protNFe><infProt><chNFe>35260412345678000199550010000003211000000321</chNFe></infProt></protNFe>
 </procNFe>
 XML;
     }

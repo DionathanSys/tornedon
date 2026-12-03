@@ -14,6 +14,7 @@ final class SefazDistributionDocumentRecordActions
     public static function make(?ListingPayableAccess $listingAccess = null): array
     {
         $actions = [
+            EditDetectedDocumentAction::make(),
             GenerateAccountPayableAction::make(),
             LinkAccountPayableAction::make(),
             LinkAccountPayableAction::repair(),

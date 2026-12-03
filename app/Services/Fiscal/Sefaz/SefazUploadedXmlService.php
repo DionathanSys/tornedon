@@ -23,6 +23,15 @@ class SefazUploadedXmlService
             throw new InvalidArgumentException('O arquivo XML enviado está vazio.');
         }
 
+        $dom = new DOMDocument;
+        if (! @$dom->loadXML($xml, LIBXML_NONET)) {
+            throw new InvalidArgumentException('O arquivo enviado não contém um XML válido.');
+        }
+        if (! in_array($dom->documentElement?->localName, ['resNFe', 'nfeProc', 'procNFe', 'NFe'], true)) {
+            throw new InvalidArgumentException('O arquivo enviado não é um XML de NF-e ou resumo de NF-e compatível com a inbox de DF-e.');
+        }
+        (new NfeXmlIdentity)->parse($xml);
+
         $document = new DfeDistributionDocument(
             nsu: '',
             schema: $this->inferSchema($xml, $originalFilename),
@@ -80,20 +89,10 @@ class SefazUploadedXmlService
 
     private function extractAccessKey(string $xml): ?string
     {
-        $dom = new DOMDocument;
-
-        if (! @$dom->loadXML($xml)) {
+        try {
+            return (new NfeXmlIdentity)->parse($xml)['key'];
+        } catch (InvalidArgumentException) {
             return null;
         }
-
-        $infNFe = $dom->getElementsByTagName('infNFe')->item(0);
-
-        if ($infNFe && preg_match('/NFe(\d{44})/', (string) $infNFe->attributes?->getNamedItem('Id')?->nodeValue, $matches) === 1) {
-            return $matches[1];
-        }
-
-        $chNFe = $dom->getElementsByTagName('chNFe')->item(0)?->textContent;
-
-        return is_string($chNFe) && preg_match('/^\d{44}$/', trim($chNFe)) === 1 ? trim($chNFe) : null;
     }
 }

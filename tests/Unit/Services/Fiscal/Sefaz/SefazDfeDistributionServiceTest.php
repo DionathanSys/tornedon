@@ -68,7 +68,7 @@ class SefazDfeDistributionServiceTest extends TestCase
         $this->assertSame('35260412345678000199550010000003211000000321', $result->documents[0]->accessKey);
     }
 
-    public function test_it_filters_own_issued_documents_and_full_xml_for_other_recipients(): void
+    public function test_it_preserves_documents_for_receipt_classification_and_rejection_history(): void
     {
         $service = new SefazDfeDistributionService(
             app(NfeConfigService::class),
@@ -101,9 +101,9 @@ class SefazDfeDistributionServiceTest extends TestCase
 
         $result = $service->parseSoapResponse($responseXml, $company);
 
-        $this->assertCount(2, $result->documents);
-        $this->assertSame('000000000000002', $result->documents[0]->nsu);
-        $this->assertSame('000000000000004', $result->documents[1]->nsu);
+        $this->assertCount(4, $result->documents);
+        $this->assertSame('000000000000001', $result->documents[0]->nsu);
+        $this->assertSame('000000000000004', $result->documents[3]->nsu);
     }
 
     public function test_it_parses_empty_successful_distribution(): void

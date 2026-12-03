@@ -10,6 +10,7 @@
 /docs/*
 !/docs/faturas-regras-e-funcionamento.md
 !/docs/recuperacao-vinculos-nfe-antiga.md
+!/docs/DFE-NSU-RECONCILIATION.md
 .env
 .env.backup
 .env.production

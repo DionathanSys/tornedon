@@ -48,13 +48,25 @@ class SefazDistributionFiscalDocumentImportService
             return DB::transaction(function () use ($distributionDocument, $actorUserId, $xml): FiscalDocument {
                 $locked = SefazDistributionDocument::query()
                     ->whereKey($distributionDocument->id)
+                    ->where('company_id', $distributionDocument->company_id)
                     ->lockForUpdate()
                     ->firstOrFail();
+
+                $currentXml = $this->storageService->read($locked->full_xml_path);
+                if (! $locked->full_xml_available || ! $currentXml) {
+                    throw new \RuntimeException('XML completo indisponível.');
+                }
+                $parsed = $this->parser->parse($currentXml);
+                $recipient = preg_replace('/\D+/', '', (string) $locked->company->document_number);
+                if ($parsed['header']['document_key'] !== $locked->document_key || $parsed['recipient']['document'] !== $recipient) {
+                    throw new \RuntimeException('A chave ou o destinatário do XML não corresponde ao DF-e e à empresa.');
+                }
+                $xml = $currentXml;
 
                 $this->distributionDocumentService->markImportRequested($locked, $actorUserId);
 
                 if ($locked->fiscal_document_id !== null) {
-                    $fiscalDocument = FiscalDocument::query()->find($locked->fiscal_document_id);
+                    $fiscalDocument = FiscalDocument::query()->where('company_id', $locked->company_id)->find($locked->fiscal_document_id);
 
                     if ($fiscalDocument instanceof FiscalDocument) {
                         $this->linkPendingPayableToFiscalDocument($locked, $fiscalDocument, $actorUserId);
@@ -76,7 +88,6 @@ class SefazDistributionFiscalDocumentImportService
                     return $existing;
                 }
 
-                $parsed = $this->parser->parse($xml);
                 $partner = $locked->partner
                     ?? $this->distributionDocumentService->resolveOrCreatePartner(
                         $locked->company,

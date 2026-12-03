@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Pages;
 
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\SefazDistributionDocumentResource;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionNsus\SefazDistributionNsuResource;
 use App\Services\Fiscal\Sefaz\SefazUploadedXmlService;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
@@ -20,6 +21,8 @@ class ListSefazDistributionDocuments extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('manageNsus')->label('Gestão de NSUs')->icon('heroicon-o-queue-list')
+                ->url(SefazDistributionNsuResource::getUrl()),
             Action::make('uploadXml')
                 ->label('Upload XML')
                 ->icon('heroicon-o-arrow-up-tray')

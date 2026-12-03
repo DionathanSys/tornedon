@@ -7,6 +7,7 @@ use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Enum\SefazDistributionDocument\Status;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 
@@ -74,6 +75,16 @@ class SefazDistributionDocument extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(SefazDistributionReceipt::class);
+    }
+
+    public function nsus(): HasMany
+    {
+        return $this->hasMany(SefazDistributionNsu::class);
     }
 
     public function partner(): BelongsTo

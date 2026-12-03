@@ -60,7 +60,7 @@ class SefazDistributionPayableWorkflowTest extends TestCase
         (new \ReflectionProperty(app('blade.compiler'), 'cachePath'))->setValue(app('blade.compiler'), $compiledPath);
         Storage::set('local', Storage::fake('dfe-workflow-'.Str::uuid()));
         $this->user = User::factory()->create();
-        $this->company = Company::factory()->create();
+        $this->company = Company::factory()->create(['document_number' => '22345678000188']);
         $this->user->companies()->attach($this->company, ['role' => 'owner', 'is_active' => true]);
         $this->supplier = Partner::create(['name' => 'Fornecedor DF-e', 'document_type' => 'CNPJ', 'document_number' => '12345678000199']);
         $this->supplier->companies()->attach($this->company, ['is_active' => true, 'type' => '["supplier"]']);
@@ -494,8 +494,9 @@ class SefazDistributionPayableWorkflowTest extends TestCase
         Storage::disk('local')->put('sefaz/workflow.xml', '<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe35260412345678000199550010000003211000000321">'
             .'<ide><nNF>321</nNF><serie>1</serie><dhEmi>2026-04-19T10:00:00-03:00</dhEmi><tpNF>0</tpNF><finNFe>1</finNFe></ide>'
             .'<emit><CNPJ>12345678000199</CNPJ><xNome>Fornecedor DF-e</xNome></emit>'
+            .'<dest><CNPJ>22345678000188</CNPJ></dest>'
             .'<det nItem="1"><prod><cProd>P001</cProd><xProd>Produto DF-e</xProd><uCom>UN</uCom><qCom>1</qCom><vUnCom>140.99</vUnCom><vProd>140.99</vProd><vFrete>10.00</vFrete></prod></det>'
             .'<total><ICMSTot><vProd>140.99</vProd><vFrete>10.00</vFrete><vNF>150.99</vNF></ICMSTot></total>'.$billing
-            .'</infNFe></NFe></nfeProc>');
+            .'</infNFe></NFe><protNFe><infProt><chNFe>35260412345678000199550010000003211000000321</chNFe></infProt></protNFe></nfeProc>');
     }
 }

@@ -6,7 +6,6 @@ use App\Enum\FiscalDocument\BuyerPresenceIndicator;
 use App\Enum\FiscalDocument\FreightModality;
 use App\Enum\FiscalDocument\IssuePurpose;
 use App\Enum\FiscalDocument\OperationNature;
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use Illuminate\Support\Carbon;
@@ -29,77 +28,71 @@ class SefazDistributionFiscalDocumentXmlParser
      */
     public function parse(string $xml): array
     {
-        $dom = new DOMDocument;
-
-        if (! @$dom->loadXML($xml)) {
-            throw new \RuntimeException('O XML completo armazenado para o DF-e é inválido.');
-        }
-
-        $xpath = new DOMXPath($dom);
-        $infNFe = $this->firstElement($xpath, '//*[local-name()="infNFe"]');
-
-        if (! $infNFe instanceof DOMElement) {
+        $identity = (new NfeXmlIdentity)->parse($xml);
+        if (! $identity['full']) {
             throw new \RuntimeException('O XML informado não contém a estrutura infNFe esperada.');
         }
+        $xpath = $identity['xpath'];
+        $infNFe = $identity['context'];
 
-        $ide = $this->firstElement($xpath, './*[local-name()="ide"]', $infNFe);
-        $emit = $this->firstElement($xpath, './*[local-name()="emit"]', $infNFe);
-        $dest = $this->firstElement($xpath, './*[local-name()="dest"]', $infNFe);
-        $total = $this->firstElement($xpath, './*[local-name()="total"]', $infNFe);
-        $transp = $this->firstElement($xpath, './*[local-name()="transp"]', $infNFe);
-        $pag = $this->firstElement($xpath, './*[local-name()="pag"]', $infNFe);
-        $cobr = $this->firstElement($xpath, './*[local-name()="cobr"]', $infNFe);
-        $infAdic = $this->firstElement($xpath, './*[local-name()="infAdic"]', $infNFe);
-        $protNFe = $this->firstElement($xpath, '//*[local-name()="protNFe"]');
+        $ide = $this->firstElement($xpath, './nfe:ide', $infNFe);
+        $emit = $this->firstElement($xpath, './nfe:emit', $infNFe);
+        $dest = $this->firstElement($xpath, './nfe:dest', $infNFe);
+        $total = $this->firstElement($xpath, './nfe:total', $infNFe);
+        $transp = $this->firstElement($xpath, './nfe:transp', $infNFe);
+        $pag = $this->firstElement($xpath, './nfe:pag', $infNFe);
+        $cobr = $this->firstElement($xpath, './nfe:cobr', $infNFe);
+        $infAdic = $this->firstElement($xpath, './nfe:infAdic', $infNFe);
+        $protNFe = $this->firstElement($xpath, '/nfe:'.$identity['root'].'/nfe:protNFe');
 
         return [
             'header' => [
-                'document_key' => $this->extractDocumentKey($infNFe, $xpath),
-                'document_number' => $this->firstText($xpath, './*[local-name()="nNF"]', $ide),
-                'document_series' => $this->firstText($xpath, './*[local-name()="serie"]', $ide),
+                'document_key' => $identity['key'],
+                'document_number' => $this->firstText($xpath, './nfe:nNF', $ide),
+                'document_series' => $this->firstText($xpath, './nfe:serie', $ide),
                 'issued_at' => $this->normalizeDateTime(
-                    $this->firstText($xpath, './*[local-name()="dhEmi"]', $ide)
-                        ?? $this->firstText($xpath, './*[local-name()="dEmi"]', $ide),
+                    $this->firstText($xpath, './nfe:dhEmi', $ide)
+                        ?? $this->firstText($xpath, './nfe:dEmi', $ide),
                 ),
                 'movement_at' => $this->normalizeDateTime(
-                    $this->firstText($xpath, './*[local-name()="dhSaiEnt"]', $ide)
-                        ?? $this->firstText($xpath, './*[local-name()="dSaiEnt"]', $ide)
-                        ?? $this->firstText($xpath, './*[local-name()="dhEmi"]', $ide)
-                        ?? $this->firstText($xpath, './*[local-name()="dEmi"]', $ide),
+                    $this->firstText($xpath, './nfe:dhSaiEnt', $ide)
+                        ?? $this->firstText($xpath, './nfe:dSaiEnt', $ide)
+                        ?? $this->firstText($xpath, './nfe:dhEmi', $ide)
+                        ?? $this->firstText($xpath, './nfe:dEmi', $ide),
                 ),
-                'raw_operation_nature' => $this->firstText($xpath, './*[local-name()="natOp"]', $ide),
-                'operation_nature' => $this->normalizeOperationNature($this->firstText($xpath, './*[local-name()="natOp"]', $ide)),
-                'issue_purpose' => $this->normalizeIssuePurpose($this->firstText($xpath, './*[local-name()="finNFe"]', $ide)),
-                'buyer_presence_indicator' => $this->normalizeBuyerPresence($this->firstText($xpath, './*[local-name()="indPres"]', $ide)),
-                'is_final_consumer' => $this->normalizeBooleanFlag($this->firstText($xpath, './*[local-name()="indFinal"]', $ide), default: false),
+                'raw_operation_nature' => $this->firstText($xpath, './nfe:natOp', $ide),
+                'operation_nature' => $this->normalizeOperationNature($this->firstText($xpath, './nfe:natOp', $ide)),
+                'issue_purpose' => $this->normalizeIssuePurpose($this->firstText($xpath, './nfe:finNFe', $ide)),
+                'buyer_presence_indicator' => $this->normalizeBuyerPresence($this->firstText($xpath, './nfe:indPres', $ide)),
+                'is_final_consumer' => $this->normalizeBooleanFlag($this->firstText($xpath, './nfe:indFinal', $ide), default: false),
             ],
             'issuer' => [
                 'document' => $this->normalizeDocument(
-                    $this->firstText($xpath, './*[local-name()="CNPJ"]', $emit)
-                        ?? $this->firstText($xpath, './*[local-name()="CPF"]', $emit),
+                    $this->firstText($xpath, './nfe:CNPJ', $emit)
+                        ?? $this->firstText($xpath, './nfe:CPF', $emit),
                 ),
-                'name' => $this->firstText($xpath, './*[local-name()="xNome"]', $emit),
-                'state_tax_id' => $this->firstText($xpath, './*[local-name()="IE"]', $emit),
+                'name' => $this->firstText($xpath, './nfe:xNome', $emit),
+                'state_tax_id' => $this->firstText($xpath, './nfe:IE', $emit),
                 'payload' => $emit instanceof DOMElement ? $this->elementToArray($emit) : [],
             ],
             'recipient' => [
                 'document' => $this->normalizeDocument(
-                    $this->firstText($xpath, './*[local-name()="CNPJ"]', $dest)
-                        ?? $this->firstText($xpath, './*[local-name()="CPF"]', $dest),
+                    $this->firstText($xpath, './nfe:CNPJ', $dest)
+                        ?? $this->firstText($xpath, './nfe:CPF', $dest),
                 ),
-                'name' => $this->firstText($xpath, './*[local-name()="xNome"]', $dest),
+                'name' => $this->firstText($xpath, './nfe:xNome', $dest),
                 'payload' => $dest instanceof DOMElement ? $this->elementToArray($dest) : [],
             ],
             'totals' => $total instanceof DOMElement ? $this->elementToArray($total) : [],
             'transport' => [
-                'modalidade_frete' => $this->normalizeFreightModality($this->firstText($xpath, './*[local-name()="modFrete"]', $transp)),
+                'modalidade_frete' => $this->normalizeFreightModality($this->firstText($xpath, './nfe:modFrete', $transp)),
                 'payload' => $transp instanceof DOMElement ? $this->elementToArray($transp) : [],
             ],
             'payment' => $pag instanceof DOMElement ? $this->elementToArray($pag) : [],
             'billing' => $cobr instanceof DOMElement ? $this->elementToArray($cobr) : [],
             'additional_info' => [
-                'tax_observations' => $this->firstText($xpath, './*[local-name()="infAdFisco"]', $infAdic),
-                'taxpayer_observations' => $this->firstText($xpath, './*[local-name()="infCpl"]', $infAdic),
+                'tax_observations' => $this->firstText($xpath, './nfe:infAdFisco', $infAdic),
+                'taxpayer_observations' => $this->firstText($xpath, './nfe:infCpl', $infAdic),
                 'payload' => $infAdic instanceof DOMElement ? $this->elementToArray($infAdic) : [],
             ],
             'protocol' => $protNFe instanceof DOMElement ? $this->elementToArray($protNFe) : [],
@@ -115,10 +108,10 @@ class SefazDistributionFiscalDocumentXmlParser
         $items = [];
 
         /** @var DOMElement $det */
-        foreach ($xpath->query('./*[local-name()="det"]', $infNFe) as $det) {
-            $product = $this->firstElement($xpath, './*[local-name()="prod"]', $det);
-            $taxes = $this->firstElement($xpath, './*[local-name()="imposto"]', $det);
-            $additionalInfo = $this->firstText($xpath, './*[local-name()="infAdProd"]', $det);
+        foreach ($xpath->query('./nfe:det', $infNFe) as $det) {
+            $product = $this->firstElement($xpath, './nfe:prod', $det);
+            $taxes = $this->firstElement($xpath, './nfe:imposto', $det);
+            $additionalInfo = $this->firstText($xpath, './nfe:infAdProd', $det);
 
             if (! $product instanceof DOMElement) {
                 continue;
@@ -126,24 +119,24 @@ class SefazDistributionFiscalDocumentXmlParser
 
             $items[] = [
                 'line' => $det->getAttribute('nItem') !== '' ? (int) $det->getAttribute('nItem') : null,
-                'product_code' => $this->firstText($xpath, './*[local-name()="cProd"]', $product),
-                'barcode' => $this->firstText($xpath, './*[local-name()="cEAN"]', $product),
-                'description' => $this->firstText($xpath, './*[local-name()="xProd"]', $product),
-                'ncm_code' => $this->firstText($xpath, './*[local-name()="NCM"]', $product),
-                'cest_code' => $this->firstText($xpath, './*[local-name()="CEST"]', $product),
-                'cfop_code' => $this->firstText($xpath, './*[local-name()="CFOP"]', $product),
-                'product_origin' => $this->firstText($xpath, './*[local-name()="orig"]', $taxes),
-                'quantity' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="qCom"]', $product), 4),
-                'unit_of_measure' => $this->firstText($xpath, './*[local-name()="uCom"]', $product),
-                'taxable_unit' => $this->firstText($xpath, './*[local-name()="uTrib"]', $product),
-                'taxable_quantity' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="qTrib"]', $product), 4),
-                'taxable_unit_price' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vUnTrib"]', $product)),
-                'unit_price' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vUnCom"]', $product)),
-                'total_price' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vProd"]', $product)),
-                'discount_amount' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vDesc"]', $product)),
-                'freight_amount' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vFrete"]', $product)),
-                'insurance_amount' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vSeg"]', $product)),
-                'other_expenses_amount' => $this->normalizeDecimal($this->firstText($xpath, './*[local-name()="vOutro"]', $product)),
+                'product_code' => $this->firstText($xpath, './nfe:cProd', $product),
+                'barcode' => $this->firstText($xpath, './nfe:cEAN', $product),
+                'description' => $this->firstText($xpath, './nfe:xProd', $product),
+                'ncm_code' => $this->firstText($xpath, './nfe:NCM', $product),
+                'cest_code' => $this->firstText($xpath, './nfe:CEST', $product),
+                'cfop_code' => $this->firstText($xpath, './nfe:CFOP', $product),
+                'product_origin' => $this->firstText($xpath, './nfe:orig', $taxes),
+                'quantity' => $this->normalizeDecimal($this->firstText($xpath, './nfe:qCom', $product), 4),
+                'unit_of_measure' => $this->firstText($xpath, './nfe:uCom', $product),
+                'taxable_unit' => $this->firstText($xpath, './nfe:uTrib', $product),
+                'taxable_quantity' => $this->normalizeDecimal($this->firstText($xpath, './nfe:qTrib', $product), 4),
+                'taxable_unit_price' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vUnTrib', $product)),
+                'unit_price' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vUnCom', $product)),
+                'total_price' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vProd', $product)),
+                'discount_amount' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vDesc', $product)),
+                'freight_amount' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vFrete', $product)),
+                'insurance_amount' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vSeg', $product)),
+                'other_expenses_amount' => $this->normalizeDecimal($this->firstText($xpath, './nfe:vOutro', $product)),
                 'additional_information' => $additionalInfo,
                 'tax_data' => $taxes instanceof DOMElement ? $this->elementToArray($taxes) : [],
                 'product_payload' => $this->elementToArray($product),
@@ -154,21 +147,11 @@ class SefazDistributionFiscalDocumentXmlParser
         return $items;
     }
 
-    private function extractDocumentKey(DOMElement $infNFe, DOMXPath $xpath): ?string
-    {
-        $id = $infNFe->getAttribute('Id');
-
-        if (preg_match('/NFe(\d{44})/', $id, $matches) === 1) {
-            return $matches[1];
-        }
-
-        $chNFe = $this->firstText($xpath, '//*[local-name()="chNFe"]');
-
-        return is_string($chNFe) && preg_match('/^\d{44}$/', $chNFe) === 1 ? $chNFe : null;
-    }
-
     private function firstText(DOMXPath $xpath, string $expression, ?DOMElement $context = null): ?string
     {
+        if ($context === null && str_starts_with($expression, './')) {
+            return null;
+        }
         $node = $xpath->query($expression, $context)->item(0);
         $value = trim((string) $node?->textContent);
 

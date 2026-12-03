@@ -14,8 +14,11 @@ use App\Models\FiscalDocument;
 use App\Models\Partner;
 use App\Models\Product;
 use App\Models\SefazDistributionDocument;
+use App\Models\SefazDistributionNsu;
+use App\Models\SefazDistributionReceipt;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class SefazDistributionDocumentService
@@ -33,13 +36,63 @@ class SefazDistributionDocumentService
         DfeDistributionDocument $document,
         string $rawResponsePath,
     ): ?SefazDistributionDocument {
+        $nsu = trim($document->nsu);
+        if ($nsu !== '' && (preg_match('/^[0-9]{1,15}$/D', $nsu) !== 1 || (int) $nsu === 0)) {
+            throw new \InvalidArgumentException('NSU deve conter de 1 a 15 dígitos e ser maior que zero.');
+        }
+        $nsu = $nsu !== '' ? str_pad($nsu, 15, '0', STR_PAD_LEFT) : '';
+        $document = new DfeDistributionDocument($nsu, $document->schema, $document->xml, $document->accessKey);
+        $xmlPath = $this->storageService->storeReceiptXml($company, $document->xml);
+        $hash = hash('sha256', $document->xml);
+        $fingerprint = hash('sha256', $nsu.'|'.$document->schema.'|'.$hash);
+
+        return DB::transaction(function () use ($company, $document, $rawResponsePath, $xmlPath, $hash, $fingerprint, $nsu) {
+            // Serialize first insertion as well as updates: a missing document cannot be row-locked.
+            Company::query()->whereKey($company->id)->lockForUpdate()->firstOrFail();
+            $existing = SefazDistributionReceipt::query()->where('company_id', $company->id)->where('fingerprint', $fingerprint)->first();
+            if ($existing) {
+                return $existing->status === 'processed' ? $existing->document : null;
+            }
+            $nsuRecord = $nsu !== '' ? SefazDistributionNsu::query()->firstOrCreate([
+                'company_id' => $company->id, 'nsu' => $nsu,
+            ]) : null;
+            $parsed = $this->parser->parse($document);
+            $error = $parsed['payload']['message'] ?? $this->documentClassifier->rejectionReason($company, $document, $parsed);
+            if ($nsuRecord && $nsuRecord->receipts()->where('xml_hash', '!=', $hash)->exists()) {
+                $error = 'Conteúdo divergente recebido para um NSU já registrado. Revisão necessária.';
+            }
+            $record = $error === null ? $this->persistValidated($company, new DfeDistributionDocument($nsu, $document->schema, $document->xml, $parsed['document_key']), $rawResponsePath) : null;
+            SefazDistributionReceipt::query()->create([
+                'company_id' => $company->id,
+                'sefaz_distribution_nsu_id' => $nsuRecord?->id,
+                'sefaz_distribution_document_id' => $record?->id,
+                'nsu' => $nsu !== '' ? $nsu : null,
+                'schema' => $document->schema,
+                'document_key' => $parsed['document_key'],
+                'xml_hash' => $hash, 'fingerprint' => $fingerprint,
+                'xml_path' => $xmlPath, 'raw_response_path' => $rawResponsePath ?: null,
+                'status' => $record ? 'processed' : 'rejected', 'error' => $error,
+            ]);
+            $nsuRecord?->fill([
+                'sefaz_distribution_document_id' => $record?->id ?? $nsuRecord->sefaz_distribution_document_id,
+                'schema' => $document->schema,
+                'last_error' => $error,
+                'raw_response_path' => $rawResponsePath ?: $nsuRecord->raw_response_path,
+            ])->save();
+
+            return $record;
+        }, 3);
+    }
+
+    private function persistValidated(Company $company, DfeDistributionDocument $document, string $rawResponsePath): ?SefazDistributionDocument
+    {
         $parsed = $this->parser->parse($document);
 
         if (! $this->documentClassifier->isTakenBy($company, $document, $parsed)) {
             return null;
         }
 
-        $documentKey = $parsed['document_key'] ?? $document->accessKey;
+        $documentKey = $parsed['document_key'];
 
         if (! is_string($documentKey) || strlen($documentKey) !== 44) {
             Log::warning('SefazDistributionDocumentService: documento ignorado por falta de chave', [
@@ -51,9 +104,11 @@ class SefazDistributionDocumentService
             return null;
         }
 
-        $record = SefazDistributionDocument::query()->firstOrNew([
+        $record = SefazDistributionDocument::query()->where([
             'company_id' => $company->id,
             'document_key' => $documentKey,
+        ])->lockForUpdate()->first() ?? new SefazDistributionDocument([
+            'company_id' => $company->id, 'document_key' => $documentKey,
         ]);
         $wasRecentlyCreated = ! $record->exists;
         $previousFullXml = (bool) $record->full_xml_available;
@@ -79,9 +134,9 @@ class SefazDistributionDocumentService
         ]);
 
         $record->fill([
-            'partner_id' => $partner?->id ?? $record->partner_id,
-            'nsu' => $document->nsu !== '' ? $document->nsu : $record->nsu,
-            'schema' => $document->schema,
+            'partner_id' => $record->partner_id ?? $partner?->id,
+            'nsu' => $document->nsu !== '' && strcmp($document->nsu, (string) $record->nsu) > 0 ? $document->nsu : $record->nsu,
+            'schema' => $previousFullXml && ! $isFullXml ? $record->schema : $document->schema,
             'document_type' => 'nfe',
             'issuer_document' => $parsed['issuer_document'] ?? $record->issuer_document,
             'issuer_name' => $parsed['issuer_name'] ?? $record->issuer_name,
@@ -95,12 +150,31 @@ class SefazDistributionDocumentService
             'last_job_uuid' => app()->bound('queue.job') ? app('queue.job')->uuid() : null,
         ]);
 
+        if ($previousFullXml && ! $isFullXml) {
+            foreach (['issuer_document', 'issuer_name', 'document_number', 'document_series', 'issued_at', 'total_amount'] as $field) {
+                $record->setAttribute($field, $record->getRawOriginal($field));
+            }
+        }
+
         if ($isFullXml) {
             $record->status = $record->imported_at !== null ? Status::IMPORTED : Status::FULL_XML_AVAILABLE;
-            $record->manifestation_status = ManifestationStatus::ACCEPTED;
+            $record->manifestation_status ??= ManifestationStatus::PENDING;
             $record->full_xml_available = true;
             $record->full_xml_path = $fullPath;
-            $record->items_json = $this->applyMappedProducts($company->id, $partner?->id ?? $record->partner_id, $parsed['items']);
+            $previousItems = collect($record->items_json ?? [])->keyBy('line');
+            $items = collect($parsed['items'] ?? [])->map(function (array $item) use ($previousItems): array {
+                $old = $previousItems->get($item['line']);
+                if ($old && ($old['product_code'] ?? null) === ($item['product_code'] ?? null)) {
+                    foreach (['product_id', 'product_name', 'product_unit'] as $field) {
+                        if (array_key_exists($field, $old)) {
+                            $item[$field] = $old[$field];
+                        }
+                    }
+                }
+
+                return $item;
+            })->all();
+            $record->items_json = $this->applyMappedProducts($company->id, $record->partner_id, $items);
             $record->import_ready_at ??= now();
             if ($record->import_status !== ImportStatus::IGNORED) {
                 $record->import_status = $record->imported_at !== null ? ImportStatus::IMPORTED : ImportStatus::READY_TO_IMPORT;
@@ -111,6 +185,11 @@ class SefazDistributionDocumentService
             $record->last_error_message = null;
         } else {
             $record->summary_xml_path = $summaryPath;
+            if ($previousFullXml || $record->imported_at !== null || $record->fiscal_document_id !== null) {
+                $record->save();
+
+                return $record;
+            }
             $record->full_xml_available = false;
             if ($record->import_status !== ImportStatus::IGNORED) {
                 $record->import_status = ImportStatus::PENDING_XML;
@@ -118,7 +197,7 @@ class SefazDistributionDocumentService
 
             if ($record->manifestation_status === ManifestationStatus::ACCEPTED) {
                 $record->status = Status::MANIFESTED_WAITING_FULL_XML;
-            } else {
+            } elseif ($record->manifestation_status === null || $record->manifestation_status === ManifestationStatus::PENDING) {
                 $record->status = Status::DETECTED_SUMMARY;
                 $record->manifestation_status = ManifestationStatus::PENDING;
             }
@@ -169,6 +248,14 @@ class SefazDistributionDocumentService
 
     public function markManifestationSent(SefazDistributionDocument $document, array $payload = []): void
     {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyManifestationSent($locked, $payload));
+    }
+
+    private function applyManifestationSent(SefazDistributionDocument $document, array $payload): void
+    {
+        if ($document->full_xml_available || $document->imported_at !== null) {
+            return;
+        }
         $distributionPayload = array_merge($document->distribution_payload ?? [], [
             'manifestation' => array_merge(($document->distribution_payload['manifestation'] ?? []), $payload),
         ]);
@@ -195,12 +282,26 @@ class SefazDistributionDocumentService
 
     public function markManifestationResult(SefazDistributionDocument $document, array $result): void
     {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyManifestationResult($locked, $result));
+    }
+
+    private function applyManifestationResult(SefazDistributionDocument $document, array $result): void
+    {
         $accepted = in_array((string) ($result['event_status_code'] ?? ''), ['135', '136', '573'], true);
 
+        if (! $accepted && $document->manifestation_status === ManifestationStatus::ACCEPTED) {
+            $this->recordAuditEvent($document, 'sefaz_distribution.manifestation_failed', 'Retorno posterior de manifestação preservado sem substituir aceite anterior', metadata: $result);
+
+            return;
+        }
+
         $document->forceFill([
-            'status' => $accepted
-                ? ($document->full_xml_available ? Status::FULL_XML_AVAILABLE : Status::MANIFESTED_WAITING_FULL_XML)
-                : Status::ERROR,
+            'status' => match (true) {
+                $document->imported_at !== null => Status::IMPORTED,
+                $document->full_xml_available => Status::FULL_XML_AVAILABLE,
+                $accepted => Status::MANIFESTED_WAITING_FULL_XML,
+                default => Status::ERROR,
+            },
             'manifestation_status' => $accepted ? ManifestationStatus::ACCEPTED : ManifestationStatus::REJECTED,
             'distribution_payload' => array_merge($document->distribution_payload ?? [], [
                 'manifestation' => array_merge($result, [
@@ -230,8 +331,16 @@ class SefazDistributionDocumentService
         int $attemptNumber = 1,
         bool $retryAllowed = false,
     ): void {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyManifestationFailure($locked, $message, $attemptNumber, $retryAllowed));
+    }
+
+    private function applyManifestationFailure(SefazDistributionDocument $document, string $message, int $attemptNumber, bool $retryAllowed): void
+    {
+        if ($document->manifestation_status === ManifestationStatus::ACCEPTED) {
+            return;
+        }
         $document->forceFill([
-            'status' => $document->full_xml_available ? Status::FULL_XML_AVAILABLE : Status::ERROR,
+            'status' => $document->imported_at !== null ? Status::IMPORTED : ($document->full_xml_available ? Status::FULL_XML_AVAILABLE : Status::ERROR),
             'manifestation_status' => ManifestationStatus::FAILED,
             'distribution_payload' => array_merge($document->distribution_payload ?? [], [
                 'manifestation' => array_merge(($document->distribution_payload['manifestation'] ?? []), [
@@ -264,6 +373,14 @@ class SefazDistributionDocumentService
 
     public function prepareManualManifestationRetry(SefazDistributionDocument $document): void
     {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyManualManifestationRetry($locked));
+    }
+
+    private function applyManualManifestationRetry(SefazDistributionDocument $document): void
+    {
+        if ($document->full_xml_available || $document->imported_at !== null) {
+            return;
+        }
         $document->forceFill([
             'status' => $document->full_xml_available ? Status::FULL_XML_AVAILABLE : Status::MANIFESTATION_PENDING,
             'manifestation_status' => ManifestationStatus::PENDING,
@@ -288,6 +405,11 @@ class SefazDistributionDocumentService
     }
 
     public function markRefreshFailure(SefazDistributionDocument $document, string $message): void
+    {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyRefreshFailure($locked, $message));
+    }
+
+    private function applyRefreshFailure(SefazDistributionDocument $document, string $message): void
     {
         if ($document->full_xml_available
             && $this->storageService->absolutePath($document->full_xml_path) !== null) {
@@ -402,6 +524,14 @@ class SefazDistributionDocumentService
         ?string $errorCode = null,
         ?int $actorUserId = null,
     ): void {
+        $this->withLockedDocument($document, fn ($locked) => $this->applyImportFailure($locked, $message, $errorCode, $actorUserId));
+    }
+
+    private function applyImportFailure(SefazDistributionDocument $document, string $message, ?string $errorCode, ?int $actorUserId): void
+    {
+        if ($document->imported_at !== null) {
+            return;
+        }
         $document->forceFill([
             'import_status' => ImportStatus::IMPORT_ERROR,
             'import_error' => $message,
@@ -653,5 +783,13 @@ class SefazDistributionDocumentService
             $source,
             $metadata,
         );
+    }
+
+    private function withLockedDocument(SefazDistributionDocument $document, callable $callback): void
+    {
+        DB::transaction(function () use ($document, $callback): void {
+            $locked = SefazDistributionDocument::query()->where('company_id', $document->company_id)->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            $callback($locked);
+        }, 3);
     }
 }
