@@ -11,9 +11,9 @@ final class SefazDistributionDocumentRecordActions
     /**
      * @return array<int, Action>
      */
-    public static function make(): array
+    public static function make(?ListingPayableAccess $listingAccess = null): array
     {
-        return [
+        $actions = [
             GenerateAccountPayableAction::make(),
             LinkAccountPayableAction::make(),
             LinkAccountPayableAction::repair(),
@@ -35,5 +35,20 @@ final class SefazDistributionDocumentRecordActions
             CreateSupplierAction::make(),
             OpenFiscalDocumentAction::make(),
         ];
+
+        if ($listingAccess) {
+            foreach ($actions as $action) {
+                match ($action->getName()) {
+                    'generateAccountPayable' => $action->authorize(fn (SefazDistributionDocument $record): bool => $listingAccess->allows($record)),
+                    'linkAccountPayable' => $action->authorize(fn (SefazDistributionDocument $record): bool => $listingAccess->allows($record, 'update')),
+                    'synchronizeFinancialLinks' => $action->authorize(fn (SefazDistributionDocument $record): bool => $listingAccess->allows($record, 'update', $record->accountPayable)),
+                    'openAccountPayable' => $action->visible(fn (SefazDistributionDocument $record): bool => $record->accountPayable !== null
+                        && $listingAccess->allows($record, 'view', $record->accountPayable)),
+                    default => null,
+                };
+            }
+        }
+
+        return $actions;
     }
 }

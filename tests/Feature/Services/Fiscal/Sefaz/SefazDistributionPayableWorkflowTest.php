@@ -5,6 +5,9 @@ namespace Tests\Feature\Services\Fiscal\Sefaz;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Pages\EditFiscalDocument;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\GenerateAccountPayableAction;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\LinkAccountPayableAction;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\ListingPayableAccess;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\PayableAccess;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazDistributionDocumentRecordActions;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Pages\ListSefazDistributionDocuments;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Pages\ViewSefazDistributionDocument;
 use App\Models\AccountPayable;
@@ -90,6 +93,11 @@ class SefazDistributionPayableWorkflowTest extends TestCase
     {
         $this->importNote();
         $this->generate();
+        for ($index = 1; $index <= 9; $index++) {
+            $this->dfe->fresh()->replicate()->fill([
+                'document_key' => str_pad((string) $index, 44, '0', STR_PAD_LEFT),
+            ])->save();
+        }
         DB::enableQueryLog();
 
         try {
@@ -98,6 +106,8 @@ class SefazDistributionPayableWorkflowTest extends TestCase
                 ->assertCanSeeTableRecords([$this->dfe]);
 
             $queries = collect(DB::getQueryLog())->pluck('query');
+            $membershipQueries = $queries->filter(fn (string $sql): bool => str_contains($sql, 'from "company_user"'));
+            $this->assertLessThan(20, $membershipQueries->count(), 'Listing permissions must not be reloaded for every row/action.');
             $this->assertFalse($queries->contains(fn (string $sql): bool => str_contains($sql, 'audit_entries')));
             $this->assertFalse($queries->contains(fn (string $sql): bool => str_contains($sql, 'account_payable_installments')));
 
@@ -343,6 +353,42 @@ class SefazDistributionPayableWorkflowTest extends TestCase
         $this->assertFalse(GenerateAccountPayableAction::make()->record($this->dfe)->isAuthorized());
         $this->assertFalse(LinkAccountPayableAction::make()->record($this->dfe)->isAuthorized());
         $this->assertFalse(LinkAccountPayableAction::repair()->record($this->dfe)->isAuthorized());
+        foreach (SefazDistributionDocumentRecordActions::make(new ListingPayableAccess) as $action) {
+            if (in_array($action->getName(), ['generateAccountPayable', 'linkAccountPayable', 'synchronizeFinancialLinks'], true)) {
+                $this->assertFalse($action->record($this->dfe)->isAuthorized());
+            }
+        }
+    }
+
+    public function test_listing_financial_permissions_preserve_ownership_and_refresh_after_revocation(): void
+    {
+        $teams = app(CompanyTeamService::class);
+        $role = $teams->saveRole($this->user, $this->company, [
+            'name' => 'Financeiro próprio DF-e', 'panels' => ['admin'],
+            'permissions' => ['account_payables.view' => 'company', 'account_payables.update' => 'own'],
+        ]);
+        /** @var User $operator */
+        $operator = User::factory()->create();
+        $teams->assign($this->user, $this->company, $operator, [$role->id]);
+        $ownAccount = $this->existingAccount(['created_by' => $operator->id]);
+        $otherAccount = $this->existingAccount(['created_by' => $this->user->id]);
+        $this->actingAs($operator);
+
+        $access = new ListingPayableAccess;
+        $this->assertTrue($access->allows($this->dfe, 'update', $ownAccount));
+        $this->assertFalse($access->allows($this->dfe, 'update', $otherAccount));
+        $this->assertSame(PayableAccess::allows($this->dfe, 'update', $ownAccount), $access->allows($this->dfe, 'update', $ownAccount));
+        $foreign = new AccountPayable(['company_id' => Company::factory()->create()->id]);
+        $this->assertFalse($access->allows($this->dfe, 'update', $foreign));
+
+        $role->update(['permissions' => ['account_payables.view' => 'own', 'account_payables.update' => 'company']]);
+        $restricted = new ListingPayableAccess;
+        $this->assertTrue($restricted->allows($this->dfe, 'view', $ownAccount));
+        $this->assertFalse($restricted->allows($this->dfe, 'view', $otherAccount));
+        $this->assertFalse($restricted->allows($this->dfe, 'update', $otherAccount));
+
+        $role->update(['permissions' => ['account_payables.view' => 'company']]);
+        $this->assertFalse((new ListingPayableAccess)->allows($this->dfe, 'update', $ownAccount));
     }
 
     public function test_ambiguous_note_accounts_require_explicit_selection(): void

@@ -5,6 +5,7 @@ namespace App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\T
 use App\Enum\SefazDistributionDocument\ImportStatus;
 use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Enum\SefazDistributionDocument\Status;
+use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\ListingPayableAccess;
 use App\Filament\Clusters\Financial\Resources\SefazDistributionDocuments\Actions\SefazDistributionDocumentRecordActions;
 use App\Models\SefazDistributionDocument;
 use Filament\Actions\Action;
@@ -48,7 +49,7 @@ class SefazDistributionDocumentsTable
                 ])->with([
                     'partner:id,name',
                     'fiscalDocument:id',
-                    'accountPayable:id,company_id',
+                    'accountPayable:id,company_id,created_by',
                 ]);
             })
             ->columns([
@@ -205,7 +206,7 @@ class SefazDistributionDocumentsTable
                     ->query(fn ($query) => $query->where('import_status', ImportStatus::IMPORTED->value)),
             ])
             ->recordActions([
-                ActionGroup::make(SefazDistributionDocumentRecordActions::make())
+                ActionGroup::make(SefazDistributionDocumentRecordActions::make(new ListingPayableAccess))
                     ->icon(Heroicon::Bars3),
             ], RecordActionsPosition::BeforeCells)
             ->toolbarActions([
