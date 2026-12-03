@@ -10,8 +10,10 @@ use App\Filament\Mobile\Resources\MobileServiceOrders\Pages\EditMobileServiceOrd
 use App\Models\Attachment;
 use App\Models\Company;
 use App\Models\ServiceOrder;
+use App\Models\ServiceOrderPdfExport;
 use App\Models\User;
 use App\Services\ServiceOrder\Actions\PrintServiceOrderPdfAction;
+use App\Services\ServiceOrder\ServiceOrderPdfExportService;
 use App\Services\ServiceOrder\ServiceOrderService;
 use App\Services\ServiceOrder\Support\ServiceOrderPdfDataFormatter;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -19,6 +21,7 @@ use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -111,6 +114,7 @@ class ServiceOrderPdfPhotosTest extends TestCase
 
     public function test_detailed_bulk_export_passes_the_photo_choice_for_each_order(): void
     {
+        Bus::fake();
         $order = $this->authenticateOrder();
         $second = ServiceOrder::factory()->create(['company_id' => $order->company_id, 'created_by' => $order->created_by]);
         $formatter = app(ServiceOrderPdfDataFormatter::class);
@@ -124,9 +128,49 @@ class ServiceOrderPdfPhotosTest extends TestCase
         Livewire::test(ListServiceOrders::class)
             ->set('activeTab', 'all')
             ->selectTableRecords([$order->id, $second->id])
-            ->callAction(TestAction::make('exportSelectedDetailedServiceOrdersPdf')->table()->bulk(), data: ['include_service_photos' => true])
+            ->callAction(TestAction::make('exportSelectedDetailedServiceOrdersPdf')->table()->bulk(), data: ['orders_per_pdf' => 25, 'include_service_photos' => true])
             ->assertHasNoActionErrors()
-            ->assertFileDownloaded();
+            ->assertNotified('Exportação iniciada')
+            ->assertNoFileDownloaded();
+
+        $export = ServiceOrderPdfExport::query()->sole();
+        $this->assertTrue($export->include_service_photos);
+        $this->assertEqualsCanonicalizing([$order->id, $second->id], $export->order_ids);
+        app(ServiceOrderPdfExportService::class)->renderPart($export->id, 0);
+    }
+
+    public function test_detailed_bulk_export_defaults_to_25_orders_without_photos(): void
+    {
+        Bus::fake();
+        $order = $this->authenticateOrder();
+
+        Livewire::test(ListServiceOrders::class)
+            ->set('activeTab', 'all')
+            ->selectTableRecords([$order->id])
+            ->callAction(TestAction::make('exportSelectedDetailedServiceOrdersPdf')->table()->bulk())
+            ->assertHasNoActionErrors()
+            ->assertNotified('Exportação iniciada')
+            ->assertNoFileDownloaded();
+
+        $export = ServiceOrderPdfExport::query()->sole();
+        $this->assertSame(25, $export->orders_per_pdf);
+        $this->assertFalse($export->include_service_photos);
+    }
+
+    public function test_detailed_bulk_export_rejects_invalid_group_sizes_in_the_form(): void
+    {
+        Bus::fake();
+        $order = $this->authenticateOrder();
+
+        foreach ([0 => 'min', 26 => 'max', '1.5' => 'integer'] as $quantity => $rule) {
+            Livewire::test(ListServiceOrders::class)
+                ->set('activeTab', 'all')
+                ->selectTableRecords([$order->id])
+                ->callAction(TestAction::make('exportSelectedDetailedServiceOrdersPdf')->table()->bulk(), data: ['orders_per_pdf' => $quantity])
+                ->assertHasActionErrors(['orders_per_pdf' => $rule]);
+        }
+
+        $this->assertDatabaseCount('service_order_pdf_exports', 0);
     }
 
     private function authenticateOrder(): ServiceOrder

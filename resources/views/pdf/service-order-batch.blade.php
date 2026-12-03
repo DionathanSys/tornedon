@@ -11,6 +11,9 @@
         }
 
         body {
+            @if ($useCoreFonts ?? false)
+                font-family: Helvetica, sans-serif;
+            @endif
             padding-bottom: 28px;
             color: #111827;
         }

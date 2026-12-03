@@ -21,6 +21,7 @@ final class ExportSelectedServiceOrdersPdfAction
             ->icon(Heroicon::DocumentText)
             ->color('gray')
             ->modalHeading('Exportar ordens de serviço selecionadas em PDF')
+            ->modalDescription('Selecione até 25 registros. Para seleções maiores, use Exportar PDFs detalhados (ZIP).')
             ->modalWidth(Width::ThreeExtraLarge)
             ->deselectRecordsAfterCompletion()
             ->schema([
@@ -33,7 +34,17 @@ final class ExportSelectedServiceOrdersPdfAction
                     ->minItems(1)
                     ->bulkToggleable(),
             ])
-            ->action(function (Collection $records, array $data): StreamedResponse {
+            ->action(function (Collection $records, array $data): ?StreamedResponse {
+                if ($records->count() > 25) {
+                    Notification::make()
+                        ->title('Selecione no máximo 25 registros para exportar em PDF.')
+                        ->body('Para exportar mais registros, use Exportar PDFs detalhados (ZIP).')
+                        ->warning()
+                        ->send();
+
+                    return null;
+                }
+
                 $selectedColumns = self::normalizeSelectedColumns($data['columns'] ?? []);
 
                 if ($selectedColumns === []) {
@@ -66,7 +77,7 @@ final class ExportSelectedServiceOrdersPdfAction
                     ],
                 ])->setPaper('a4', 'landscape')->output();
 
-                $fileName = 'ordens-servico-' . now()->format('Y-m-d_H-i-s') . '.pdf';
+                $fileName = 'ordens-servico-'.now()->format('Y-m-d_H-i-s').'.pdf';
 
                 return response()->streamDownload(function () use ($pdfBinary): void {
                     echo $pdfBinary;

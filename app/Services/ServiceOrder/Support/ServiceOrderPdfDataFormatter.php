@@ -299,8 +299,10 @@ class ServiceOrderPdfDataFormatter
             return $this->companyLogos[$cacheKey] = null;
         }
 
-        $logoMime = $logoDisk->mimeType($logoPath) ?: 'image/png';
-        $source = 'data:'.$logoMime.';base64,'.base64_encode((string) $logoDisk->get($logoPath));
+        $contents = (string) $logoDisk->get($logoPath);
+        $dimensions = @getimagesizefromstring($contents);
+        $logoMime = $dimensions['mime'] ?? ($logoDisk->mimeType($logoPath) ?: 'image/png');
+        $source = 'data:'.$logoMime.';base64,'.base64_encode($contents);
 
         // Three times the 58px display size is sufficient for the printed logo.
         return $this->companyLogos[$cacheKey] = $this->imageOptimizer->resizeDataUri($source, 174, 174);

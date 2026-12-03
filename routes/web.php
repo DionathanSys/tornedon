@@ -15,6 +15,7 @@ use App\Http\Controllers\PublicHrReceiptSignatureController;
 use App\Http\Controllers\PublicPixChargeController;
 use App\Http\Controllers\PublicServiceOrderSignatureController;
 use App\Http\Controllers\PwaServiceWorkerController;
+use App\Http\Controllers\ServiceOrderPdfExportDownloadController;
 use App\Services\Bpo\BpoAccessService;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
@@ -111,3 +112,7 @@ Route::get('/fiscal-documents/{fiscalDocument}/correction-letters/{sequencial}/{
 Route::get('/fiscal-document-xml-exports/{export}/download/{token}', FiscalDocumentXmlExportDownloadController::class)
     ->name('fiscal-document-xml-exports.download')
     ->middleware(['web', 'auth', 'signed']);
+
+Route::get('/service-order-pdf-exports/{export}/download', ServiceOrderPdfExportDownloadController::class)
+    ->name('service-order-pdf-exports.download')
+    ->middleware(['auth', 'signed']);

@@ -49,6 +49,11 @@ Schedule::command('fiscal-document-xml-exports:prune-expired')
     ->withoutOverlapping()
     ->description('Remove ZIPs/XMLs expirados de exportações de documentos fiscais');
 
+Schedule::command('service-order-pdf-exports:prune-expired')
+    ->hourly()
+    ->withoutOverlapping()
+    ->description('Remove ZIPs e PDFs temporários expirados de ordens de serviço');
+
 if ((bool) config('audit.archive.enabled', true)) {
     Schedule::command('audit:archive-prune')
         ->dailyAt((string) config('audit.archive.schedule_at', '03:20'))
