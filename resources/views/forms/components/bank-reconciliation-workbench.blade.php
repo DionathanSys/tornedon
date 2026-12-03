@@ -75,7 +75,7 @@
                                         <small class="brw-date-warning" x-show="suggestion.ambiguous">Correspondência ambígua: confira as alternativas.</small>
                                         <small class="brw-date-warning" x-show="suggestion.requires_review && !suggestion.ambiguous">Confira as diferenças antes de conciliar.</small>
                                     </span>
-                                    <span class="brw-record-value"><strong x-text="money(suggestion.amount_cents)"></strong><small class="brw-confidence" :class="'is-' + suggestion.confidence" title="Classificação por critérios de valor, data e identificação; não representa uma probabilidade de acerto." x-text="suggestion.confidence_label"></small><small class="brw-date-warning" x-show="suggestion.date_exception">Data fora da margem</small></span>
+                                    <span class="brw-record-value"><strong x-text="money(suggestion.amount_cents)"></strong><small class="brw-confidence" :class="'is-' + suggestion.confidence" title="Classificação por critérios de valor, data e identificação; não representa uma probabilidade de acerto." x-text="suggestion.confidence_label"></small><small class="brw-date-warning" x-show="suggestion.date_exception">Data fora da margem</small><span class="brw-category-warning" x-show="suggestion.needs_category" x-cloak><x-filament::icon icon="heroicon-o-exclamation-triangle" />Sem categoria</span></span>
                                 </button>
                                 <details class="brw-suggestion-details">
                                     <summary>Ver motivos e detalhes</summary>
@@ -149,7 +149,7 @@
                         <button type="button" class="brw-record" :class="{ 'is-selected': isSelected(record.id) }" role="checkbox" :aria-checked="isSelected(record.id)" @click="toggle(record)">
                             <span class="brw-check" aria-hidden="true" x-text="isSelected(record.id) ? '✓' : '+'"></span>
                             <span class="brw-record-main"><strong x-text="record.party || record.description"></strong><span x-text="record.party ? record.description : 'Registro #' + record.id"></span><small><span x-text="(isMovement ? 'Lançado em ' : 'Vence em ') + (record.date || '—')"></span> · #<span x-text="record.id"></span></small></span>
-                            <span class="brw-record-value"><strong x-text="money(record.amount_cents)"></strong><small class="brw-match" x-show="record.exact_match">Mesmo valor do extrato</small><small class="brw-date-warning" x-show="record.date_exception">Data fora da margem</small></span>
+                            <span class="brw-record-value"><strong x-text="money(record.amount_cents)"></strong><small class="brw-match" x-show="record.exact_match">Mesmo valor do extrato</small><small class="brw-date-warning" x-show="record.date_exception">Data fora da margem</small><span class="brw-category-warning" x-show="record.needs_category" x-cloak><x-filament::icon icon="heroicon-o-exclamation-triangle" />Sem categoria</span></span>
                         </button>
                     </template>
                     <button type="button" class="brw-load-more" x-show="hasMore && !error" :disabled="loading" @click="load(true)" x-text="loading ? 'Carregando…' : 'Carregar mais registros'"></button>
@@ -179,9 +179,11 @@
                                 <button type="button" class="brw-remove" :aria-label="'Remover registro ' + item.id" @click="remove(entryKey(item))"><x-filament::icon icon="heroicon-o-x-mark" /></button>
                               </div>
                               <template x-if="!isMovement && item.needs_category">
-                                  <div class="brw-adjustment-fields">
-                                      <label><span>Categoria financeira *</span><select :aria-label="'Categoria financeira da parcela ' + item.id" :value="item.financial_category_id || ''" @change="updateReceipt(entryKey(item), { financial_category_id: $event.target.value })"><option value="">Selecione a categoria</option><template x-for="(label, id) in categories" :key="id"><option :value="id" x-text="label" :selected="String(item.financial_category_id) === String(id)"></option></template></select></label>
-                                      <p class="brw-date-warning" x-show="Object.keys(categories).length === 0">Nenhuma categoria disponível para este tipo de lançamento. Cadastre uma categoria ativa para a empresa.</p>
+                                  <div class="brw-classification" :class="{ 'is-pending': !Object.hasOwn(categories, item.financial_category_id) }">
+                                      <div class="brw-classification-heading"><strong>Classificação financeira</strong><span class="brw-category-warning" x-show="!Object.hasOwn(categories, item.financial_category_id)"><x-filament::icon icon="heroicon-o-exclamation-triangle" />Categoria pendente</span><span class="brw-match" x-show="Object.hasOwn(categories, item.financial_category_id)">Categoria informada</span></div>
+                                      <label class="brw-category-field"><span>Categoria financeira *</span><select required :aria-invalid="!Object.hasOwn(categories, item.financial_category_id)" :aria-label="'Categoria financeira da parcela ' + item.id" :value="item.financial_category_id || ''" @change="updateReceipt(entryKey(item), { financial_category_id: $event.target.value })"><option value="">Selecione a categoria</option><template x-for="(label, id) in categories" :key="id"><option :value="id" x-text="label" :selected="String(item.financial_category_id) === String(id)"></option></template></select></label>
+                                      <p class="brw-adjustment-hint" x-text="Object.hasOwn(categories, item.financial_category_id) ? 'A categoria escolhida será salva na parcela ao conciliar.' : 'Esta parcela está sem classificação. Informe a categoria para concluir a conciliação.'"></p>
+                                      <p class="brw-date-warning brw-category-empty" x-show="Object.keys(categories).length === 0">Nenhuma categoria disponível para este tipo de lançamento. Cadastre uma categoria ativa para a empresa.</p>
                                   </div>
                               </template>
                               <details class="brw-adjustments" x-show="!isMovement" :open="item.open_adjustments" @toggle="item.open_adjustments = $event.target.open">
