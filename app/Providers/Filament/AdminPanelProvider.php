@@ -83,7 +83,7 @@ class AdminPanelProvider extends PanelProvider
                 fn () => new HtmlString(view('filament.partials.body-end')->render())
             )
             ->resourceCreatePageRedirect('edit')
-            ->databaseNotifications(position: DatabaseNotificationsPosition::Sidebar)
+            ->databaseNotifications(position: DatabaseNotificationsPosition::Topbar)
             ->registerErrorNotification(
                 title: 'Ocorreu um erro',
                 body: 'Tente novamente mais tarde.',
