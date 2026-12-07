@@ -7,6 +7,7 @@ use App\Filament\Clusters\Sales\Resources\FiscalDocuments\FiscalDocumentResource
 use App\Filament\Clusters\Sales\Resources\Requisitions\RequisitionResource;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CancelServiceOrderAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CaptureServiceOrderSignatureAction;
+use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\ChangeServiceOrderCustomerAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CloseServiceOrderAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CreateServiceOrderAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\DownloadServiceOrderPdfAction;
@@ -106,6 +107,7 @@ class EditServiceOrder extends EditRecord
                     ->hiddenLabel(),
                 TransferServiceOrderAction::make()
                     ->hiddenLabel(),
+                ChangeServiceOrderCustomerAction::make(),
                 InvoiceServiceOrderAction::make(),
                 Action::make('view-linked-requisition')
                     ->tooltip('Abrir requisição')

@@ -8,6 +8,7 @@ use App\Enum\ServiceOrder\Type;
 use App\Filament\Clusters\Financial\Resources\Invoices\InvoiceResource;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\BulkInvoiceServiceOrderAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CancelServiceOrderAction;
+use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\ChangeServiceOrderCustomerAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CloseSelectedServiceOrdersAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CloseServiceOrderAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\CreateServiceOrderAction;
@@ -261,6 +262,7 @@ class ServiceOrdersTable
                     GenerateServiceOrderSignatureLinkAction::make(),
                     CloseServiceOrderAction::make(),
                     TransferServiceOrderAction::make(),
+                    ChangeServiceOrderCustomerAction::make(),
                     InvoiceServiceOrderAction::make(),
                     Action::make('open-invoice')
                         ->url(fn ($record) => InvoiceResource::getUrl('edit', ['record' => $record->invoice_id]))
