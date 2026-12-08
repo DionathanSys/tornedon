@@ -320,6 +320,22 @@ class CashMovementsWorkspaceTest extends TestCase
             ->resetTableFilters()->searchTable('Transferências')->assertCanSeeTableRecords([$movement, $transfer]);
     }
 
+    public function test_financial_statement_sorts_by_creation_date_after_audit_columns_are_configured(): void
+    {
+        $older = $this->manual(['transaction_date' => today(), 'created_at' => now()->subDays(2)]);
+        $newer = $this->manual(['transaction_date' => today()->subDay(), 'created_at' => now()->subDay()]);
+        $this->actingAs($this->owner);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($this->company);
+
+        Livewire::test(ListCashMovements::class)
+            ->assertTableColumnExists('created_at', fn ($column): bool => $column->isSortable())
+            ->sortTable('created_at', 'asc')
+            ->assertCanSeeTableRecords([$older, $newer], inOrder: true)
+            ->sortTable('created_at', 'desc')
+            ->assertCanSeeTableRecords([$newer, $older], inOrder: true);
+    }
+
     public function test_both_panels_render_the_same_category_hierarchy_and_search_it_without_virtual_sql_columns(): void
     {
         $parent = FinancialCategory::create(['company_id' => $this->company->id, 'name' => 'Operacional', 'is_active' => true]);

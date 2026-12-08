@@ -38,7 +38,8 @@ final class FinancialRecordAudit
         foreach ([
             TextColumn::make('created_by_name')->label('Criado por')
                 ->state(fn (Model $record): string => $record->created_by_name ?? $record->createdBy?->name ?? 'Não registrado'),
-            TextColumn::make('created_at')->label('Criado em')->dateTime('d/m/Y H:i:s'),
+            TextColumn::make('created_at')->label('Criado em')->dateTime('d/m/Y H:i:s')
+                ->sortable($columns->get('created_at')?->isSortable() ?? false),
             TextColumn::make('updated_by_name')->label('Última alteração por')
                 ->state(fn (Model $record): string => $record->updated_by_name ?? $record->updatedBy?->name ?? 'Não registrado'),
             TextColumn::make('updated_at')->label('Última alteração em')->dateTime('d/m/Y H:i:s'),
