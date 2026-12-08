@@ -6,12 +6,14 @@ use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Facades\Filament;
 use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Support\Facades\Auth;
 
 class FinancialAccountsTable
 {
@@ -66,6 +68,12 @@ class FinancialAccountsTable
             ->toolbarActions([
                 CreateAction::make()
                     ->label('Conta Financeira')
+                    ->mutateDataUsing(fn (array $data): array => [
+                        ...$data,
+                        'company_id' => Filament::getTenant()->id,
+                        'created_by' => Auth::id(),
+                        'updated_by' => Auth::id(),
+                    ])
                     ->icon(Heroicon::Plus)
                     ->size(Size::Small),
             ])
