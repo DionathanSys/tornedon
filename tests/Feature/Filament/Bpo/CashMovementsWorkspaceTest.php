@@ -14,6 +14,7 @@ use App\Filament\Bpo\Resources\CashMovements\Pages\ViewMovement;
 use App\Filament\Bpo\Resources\IncomingFiscalDocumentResource;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Pages\ListCashMovements;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Support\MovementHistory;
+use App\Filament\Clusters\Financial\Resources\CashMovements\Support\MovementHistoryExport;
 use App\Filament\Operation\Resources\CashMovements\Pages\ViewCashMovement;
 use App\Models\BankStatementImport;
 use App\Models\BankStatementLine;
@@ -34,7 +35,9 @@ use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class CashMovementsWorkspaceTest extends TestCase
@@ -143,7 +146,7 @@ class CashMovementsWorkspaceTest extends TestCase
             $this->get($url)->assertOk();
             $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('details')->table($movement))
                 ->assertActionMounted(TestAction::make('details')->table($movement));
-            $html = $page->instance()->getSchema($page->instance()->getMountedActionSchemaName())->toHtml();
+            $html = $page->instance()->getSchema($page->instance()->getMountedActionSchemaName())->getComponents()[1]->toHtml();
             $this->assertStringContainsString('Origem e histórico', $html);
             $this->assertStringContainsString($title->document_number, $html);
             $this->assertStringContainsString($url, $html);
@@ -160,6 +163,59 @@ class CashMovementsWorkspaceTest extends TestCase
         $this->assertSame(AccountPayableResource::getUrl('view', ['record' => $title]), $entries->firstWhere('label', 'Conta a pagar')['url']);
         Livewire::test(ViewMovement::class, ['record' => $reversal->id])->assertOk()->assertSee('Movimento anterior')->assertSee('PAG-123');
         $this->assertSame(CashMovementResource::getUrl('view', ['record' => $reversal]), collect(app(MovementHistory::class)->entries($original))->firstWhere('label', 'Estorno')['url']);
+    }
+
+    public function test_history_shows_registration_time_separately_from_the_financial_date_and_exports_both_formats(): void
+    {
+        [, $payment, $movement] = $this->originatingMovement(false);
+        $payment->update(['created_at' => '2026-12-08 14:35:27', 'payment_date' => '2026-11-06']);
+        $this->authenticate();
+
+        $entries = collect(app(MovementHistory::class)->entries($movement->fresh()));
+        $entry = $entries->firstWhere('label', 'Recebimento');
+        $this->assertStringStartsWith('2026-11-06', $entry['date']);
+        $this->assertStringContainsString('14:35:27', $entry['registered_at']);
+        $this->assertSame($payment->id, $entry['record_id']);
+
+        Livewire::test(ViewMovement::class, ['record' => $movement->id])->assertOk()
+            ->assertSee('08/12/2026 14:35:27')->assertSee('06/11/2026')
+            ->assertSee('Copiar JSON')->assertSee('Copiar Markdown');
+
+        $export = app(MovementHistoryExport::class);
+        $json = json_decode($export->content($movement, 'json'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame($movement->id, $json['movimento']['id']);
+        $this->assertSame($payment->id, collect($json['registros_relacionados'])->firstWhere('label', 'Recebimento')['record_id']);
+        $this->assertStringContainsString('14:35:27', $export->content($movement, 'md'));
+        $this->assertStringContainsString('# Origem e histórico', $export->content($movement, 'md'));
+    }
+
+    public function test_export_respects_origin_permissions_and_rejects_foreign_tenants(): void
+    {
+        [, , $movement] = $this->originatingMovement(true);
+        $this->permissions(['cash_movements.view' => 'company', 'financial_accounts.view' => 'company']);
+        $this->authenticate();
+        $content = app(MovementHistoryExport::class)->content($movement, 'json');
+        $this->assertStringNotContainsString('PAG-123', $content);
+        $this->assertSame([], json_decode($content, true)['eventos_auditoria']);
+
+        Filament::setTenant(Company::factory()->create());
+        $this->expectException(HttpException::class);
+        app(MovementHistoryExport::class)->content($movement, 'json');
+    }
+
+    public function test_export_includes_timestamped_audit_events_when_permitted(): void
+    {
+        [, , $movement] = $this->originatingMovement(false);
+        $this->authenticate();
+        Gate::define('view_audit_logs', fn () => true);
+
+        $data = app(MovementHistoryExport::class)->data($movement);
+
+        $this->assertNotEmpty($data['eventos_auditoria']);
+        $event = $data['eventos_auditoria'][0];
+        $this->assertNotEmpty($event['ocorrido_em']);
+        $this->assertNotEmpty($event['responsavel']);
+        $this->assertArrayHasKey('alteracoes', $event);
     }
 
     public function test_history_does_not_disclose_origins_without_title_permission(): void

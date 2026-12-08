@@ -35,7 +35,7 @@ final class MovementActions
                 ->beforeFormFilled(fn (CashMovement $record) => self::authorize($record, 'view'))
                 ->schema([Grid::make(['default' => 1, 'md' => 2])->schema([
                     TextEntry::make('description')->label('Descrição')->columnSpanFull(),
-                    TextEntry::make('transaction_date')->label('Data')->date('d/m/Y'),
+                    TextEntry::make('transaction_date')->label('Data financeira')->date('d/m/Y'),
                     TextEntry::make('amount')->label('Valor')->money('BRL'),
                     TextEntry::make('financialAccount.name')->label('Conta'),
                     TextEntry::make('counterparty_label')->label('Parceiro'),
@@ -43,7 +43,9 @@ final class MovementActions
                     TextEntry::make('tracking_label')->label('De / Para'),
                     TextEntry::make('financialCategory.name')->label('Categoria')->placeholder('Sem categoria'),
                     TextEntry::make('reconciliation')->label('Conciliação')->state(fn (CashMovement $record) => $record->hasStatementLinks() ? 'Conciliado' : 'Não conciliado'),
-                    TextEntry::make('reversed_at')->label('Estornado em')->dateTime('d/m/Y H:i')->placeholder('Não estornado'),
+                    TextEntry::make('created_at')->label('Registrado em')->dateTime('d/m/Y H:i:s'),
+                    TextEntry::make('updated_at')->label('Última atualização')->dateTime('d/m/Y H:i:s'),
+                    TextEntry::make('reversed_at')->label('Estornado em')->dateTime('d/m/Y H:i:s')->placeholder('Não estornado'),
                     TextEntry::make('notes')->label('Observações')->placeholder('Sem observações')->columnSpanFull(),
                 ]), CashMovementInfolist::history(), FinancialRecordAudit::authorship()]),
             EditAction::make()->label('Editar movimento')

@@ -40,6 +40,7 @@ final class FinancialHistoryPresentation
             'manual_counterparty_name' => 'Nome do parceiro (manual)',
             'counterparty_financial_account_id' => 'ID da conta de contrapartida',
             'account_from_label' => 'Conta de origem', 'account_to_label' => 'Conta de destino',
+            'party_from_label' => 'Pagador / Remetente', 'party_to_label' => 'Recebedor / Destinatário',
             'origin_type' => 'Tipo de origem', 'origin_id' => 'ID de origem', 'origin_label' => 'Origem',
             'reversal_of_id' => 'ID do movimento estornado', 'transfer_group_id' => 'Grupo de transferência',
             'participants_snapshot' => 'Participantes registrados', 'document_number' => 'Número do documento',

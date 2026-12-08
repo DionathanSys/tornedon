@@ -56,9 +56,9 @@ final class MovementHistory
     {
         $payable = $movement->origin_type === AccountPayableInstallmentPayment::class;
         if (! $payable && $movement->origin_type !== AccountReceivableInstallmentPayment::class) {
-            $entries[] = ['label' => $movement->origin_type === 'manual' ? 'Lançamento manual' : 'Origem',
-                'description' => $movement->origin_type === 'manual' ? 'Criado diretamente no extrato financeiro.' : 'Sem registro de origem disponível.',
-                'date' => null, 'amount' => null, 'url' => null];
+            $entry = $this->entry($movement->origin_type === 'manual' ? 'Lançamento manual' : 'Origem', $movement);
+            $entry['description'] = $movement->origin_type === 'manual' ? 'Criado diretamente no extrato financeiro.' : 'Sem registro de origem disponível.';
+            $entries[] = $entry;
 
             return;
         }
@@ -132,6 +132,12 @@ final class MovementHistory
             'label' => $label,
             'description' => $description,
             'date' => $date,
+            'registered_at' => $record->created_at?->toIso8601String(),
+            'updated_at' => $record->updated_at?->toIso8601String(),
+            'reversed_at' => $record instanceof CashMovement ? $record->reversed_at?->toIso8601String() : null,
+            'record_id' => $record->getKey(),
+            'record_type' => $record::class,
+            'registered_by' => $record->created_by_name ?? null,
             'amount' => $record->amount ?? $record->due_amount,
             'url' => $this->url($record) ?? ($fallback ? $this->url($fallback) : null),
         ];
