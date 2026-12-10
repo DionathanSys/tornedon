@@ -2,7 +2,7 @@
 
 ## Uso
 
-No painel **management → Gestao → Comunicados**, usuários com acesso de gestão
+No painel **management → Atualizações → Comunicados**, usuários com acesso de gestão
 podem criar, editar, publicar e excluir comunicados. O cadastro começa como
 rascunho. Informe título, resumo, detalhes em texto simples, tipo e destinos.
 Datas vazias significam início imediato e ausência de expiração.
@@ -19,7 +19,14 @@ os painéis, empresas e dispositivos. Textos diferentes para painéis diferentes
 devem ser publicados como comunicados separados. Alterar o texto não reinicia as
 leituras: mudanças relevantes devem gerar um novo comunicado.
 
-Os avisos aparecem no início da tela. Expandir detalhes não confirma leitura;
+Os avisos aparecem em uma janela flutuante sobre a página, inicialmente no canto
+inferior direito. Arraste pelo cabeçalho para reposicioná-la (também funciona com
+toque e com as teclas de direção quando o cabeçalho está focado). O botão de
+recolher minimiza a janela sem marcar nada como lido. A janela não bloqueia o uso
+da página; sua posição e minimização são mantidas durante a interação na tela,
+mas são reiniciadas na próxima navegação/recarga.
+
+Expandir detalhes não confirma leitura;
 o botão **Marcar como lido** confirma explicitamente. **Novidades** abre o histórico
 do painel, incluindo comunicados lidos e expirados, mas não rascunhos nem publicações
 futuras. No BPO, selecione uma empresa para acessar o histórico pela navegação.

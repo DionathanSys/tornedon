@@ -36,7 +36,9 @@ class AnnouncementResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMegaphone;
 
-    protected static string|UnitEnum|null $navigationGroup = 'Gestao';
+    protected static string|UnitEnum|null $navigationGroup = 'Atualizações';
+
+    protected static ?int $navigationSort = PHP_INT_MAX - 1;
 
     protected static ?string $modelLabel = 'Comunicado';
 

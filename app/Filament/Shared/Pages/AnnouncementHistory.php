@@ -6,9 +6,11 @@ use App\Models\Announcement;
 use BackedEnum;
 use Filament\Facades\Filament;
 use Filament\Pages\Page;
+use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\DB;
 use Livewire\WithPagination;
+use UnitEnum;
 
 class AnnouncementHistory extends Page
 {
@@ -20,7 +22,13 @@ class AnnouncementHistory extends Page
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedMegaphone;
 
+    protected static string|UnitEnum|null $navigationGroup = 'Atualizações';
+
+    protected static ?int $navigationSort = PHP_INT_MAX;
+
     protected string $view = 'filament.shared.pages.announcement-history';
+
+    protected Width|string|null $maxContentWidth = Width::FiveExtraLarge;
 
     public function getLayout(): string
     {
