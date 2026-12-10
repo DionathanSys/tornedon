@@ -22,8 +22,7 @@ class BankStatementCandidateEligibilityService
             ->where('company_id', $line->company_id)
             ->where('financial_account_id', $line->financial_account_id)
             ->where('direction', $line->direction()->value)
-            ->whereNull('reversed_at')
-            ->whereNull('reversal_of_id')
+            ->reconcilable()
             ->unreconciled();
     }
 

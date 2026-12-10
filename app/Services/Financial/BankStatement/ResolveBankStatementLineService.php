@@ -49,7 +49,11 @@ class ResolveBankStatementLineService
                     ]);
                 }
 
-                return $this->reconcileLockedLineWithMovement($line, $movement, $userId, $decision, $audit);
+                return $this->reconcileLockedLineWithMovement($line, $movement, $userId, [
+                    'exception_reason' => $decision['exception_reason'] ?? null,
+                    'evaluation_token' => $decision['evaluation_token'] ?? null,
+                    'type' => 'cash_movement',
+                ], $audit);
             });
         } catch (ValidationException $e) {
             $this->setError('Falha ao conciliar linha do extrato.', $e->errors(), 422);
@@ -424,7 +428,7 @@ class ResolveBankStatementLineService
         }
     }
 
-    public function reverseReconciliation(BankStatementLine $line, ?int $userId, string $reason): ?BankStatementLine
+    public function reverseReconciliation(BankStatementLine $line, ?int $userId, string $reason, bool $deleteCreated = true): ?BankStatementLine
     {
         $this->resetResponse();
 
@@ -435,12 +439,12 @@ class ResolveBankStatementLineService
                 ]);
             }
 
-            return DB::transaction(function () use ($line, $userId, $reason) {
+            return DB::transaction(function () use ($line, $userId, $reason, $deleteCreated) {
                 $audit = app(AuditRecorder::class);
                 $line = BankStatementLine::query()->lockForUpdate()->findOrFail($line->id);
 
                 if ($line->bank_reconciliation_group_id) {
-                    app(ReconcileBankStatementGroupService::class)->reverse($line, $userId, $reason);
+                    app(ReconcileBankStatementGroupService::class)->reverse($line, $userId, $reason, $deleteCreated);
                     $this->setSuccess('Conciliação composta desfeita com sucesso.');
 
                     return $line->fresh();
@@ -454,10 +458,13 @@ class ResolveBankStatementLineService
 
                 $decision = data_get($line->metadata, 'decision', []);
                 $movement = $line->cash_movement_id
-                    ? CashMovement::query()->lockForUpdate()->find($line->cash_movement_id)
+                    ? CashMovement::query()->where('company_id', $line->company_id)->lockForUpdate()->find($line->cash_movement_id)
                     : null;
                 $type = $decision['type'] ?? 'cash_movement';
-                if ($type === 'account_payable_installment') {
+                // Unlink first: removing an erroneous posting must never create a cash reversal.
+                // The outer transaction restores the link as well if any deletion fails.
+                $line->update(['cash_movement_id' => null]);
+                if ($deleteCreated && $type === 'account_payable_installment') {
                     $paymentId = $decision['payment_id'] ?? $movement?->origin_id;
                     $payment = AccountPayableInstallmentPayment::query()
                         ->where('company_id', $line->company_id)
@@ -473,14 +480,15 @@ class ResolveBankStatementLineService
                         ]);
                     }
 
-                    if (! $this->payableService->deleteInstallmentPayment($payment)) {
+                    $this->assertCreatedPayment($movement, $payment);
+                    if (! $this->cashMovementService->deleteSafely($movement->fresh(), $userId)) {
                         $this->throwNestedServiceFailure(
-                            $this->payableService->getMessageUser()
-                                ?: $this->payableService->getMessage()
+                            $this->cashMovementService->getMessageUser()
+                                ?: $this->cashMovementService->getMessage()
                                 ?: 'Não foi possível desfazer o pagamento vinculado.',
                         );
                     }
-                } elseif ($type === 'account_receivable_installment') {
+                } elseif ($deleteCreated && $type === 'account_receivable_installment') {
                     $paymentId = $decision['payment_id'] ?? $movement?->origin_id;
                     $payment = AccountReceivableInstallmentPayment::query()
                         ->where('company_id', $line->company_id)
@@ -496,21 +504,27 @@ class ResolveBankStatementLineService
                         ]);
                     }
 
-                    if (! $this->receivableService->deleteInstallmentPayment($payment)) {
+                    $this->assertCreatedPayment($movement, $payment);
+                    if (! $this->cashMovementService->deleteSafely($movement->fresh(), $userId)) {
                         $this->throwNestedServiceFailure(
-                            $this->receivableService->getMessageUser()
-                                ?: $this->receivableService->getMessage()
+                            $this->cashMovementService->getMessageUser()
+                                ?: $this->cashMovementService->getMessage()
                                 ?: 'Não foi possível desfazer o recebimento vinculado.',
                         );
                     }
-                } elseif ($type === 'manual') {
+                } elseif ($deleteCreated && $type === 'manual') {
                     if (! $movement) {
                         throw ValidationException::withMessages([
                             'cash_movement_id' => ['Movimento manual da conciliação não encontrado.'],
                         ]);
                     }
 
-                    $line->update(['cash_movement_id' => null]);
+                    if ((int) ($decision['created_cash_movement_id'] ?? 0) !== $movement->id) {
+                        $this->throwNestedServiceFailure('Não foi possível comprovar que o movimento foi criado por esta conciliação. Desfaça somente o vínculo.');
+                    }
+                    if ($movement->reversals()->exists()) {
+                        $this->throwNestedServiceFailure('O movimento possui estornos posteriores. Desfaça somente o vínculo e confira a exclusão do conjunto no Extrato Financeiro.');
+                    }
 
                     if (! $this->cashMovementService->deleteSafely($movement, $userId)) {
                         $this->throwNestedServiceFailure($this->cashMovementService->getMessageUser());
@@ -518,14 +532,16 @@ class ResolveBankStatementLineService
                 }
 
                 $line->update([
-                    // A reversal removes the financial effect and reopens the bank line for a new decision.
                     'cash_movement_id' => null,
                     'reconciliation_status' => BankStatementLineStatus::PENDING,
                     'reconciled_at' => null,
+                    'needs_review_at' => null,
+                    'review_reason' => null,
                     'metadata' => $this->mergeDecisionMetadata($line, [
                         'type' => 'reconciliation_reversed',
                         'reason' => $reason,
                         'previous_decision' => $decision,
+                        'delete_created' => $deleteCreated,
                         'resolved_by' => $userId,
                         'resolved_at' => now()->toDateTimeString(),
                     ]),
@@ -561,6 +577,16 @@ class ResolveBankStatementLineService
             $this->recordReversalFailure($line, $userId, $reason, $this->getErrors(), $e);
 
             return null;
+        }
+    }
+
+    private function assertCreatedPayment(?CashMovement $movement, AccountPayableInstallmentPayment|AccountReceivableInstallmentPayment $payment): void
+    {
+        if (! $movement || $movement->origin_type !== $payment::class || (int) $movement->origin_id !== $payment->id) {
+            $this->throwNestedServiceFailure('A baixa não corresponde ao movimento criado pela conciliação. Desfaça somente o vínculo.');
+        }
+        if ($movement->reversals()->exists()) {
+            $this->throwNestedServiceFailure('A baixa possui estornos posteriores. Desfaça somente o vínculo e confira a exclusão do conjunto no Extrato Financeiro.');
         }
     }
 

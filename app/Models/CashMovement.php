@@ -18,6 +18,8 @@ use Illuminate\Support\Str;
 
 class CashMovement extends Model
 {
+    public const FINANCIAL_RETURN = 'financial_return';
+
     use HasAttachments;
     use HasGroupedFinancialEffect;
     use TracksFinancialAuthorship;
@@ -163,6 +165,19 @@ class CashMovement extends Model
         return $query->whereDoesntHave('statementLines')->whereDoesntHave('statementAllocations');
     }
 
+    public function scopeReconcilable(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $query) => $query->whereNull('reversed_at')
+            ->orWhereHas('reversals', fn (Builder $reversals) => $reversals->where('origin_type', self::FINANCIAL_RETURN)))
+            ->where(fn (Builder $query) => $query->whereNull('reversal_of_id')->orWhere('origin_type', self::FINANCIAL_RETURN));
+    }
+
+    public function isReconcilable(): bool
+    {
+        return (! $this->reversal_of_id || $this->origin_type === self::FINANCIAL_RETURN)
+            && (! $this->reversed_at || $this->reversals()->where('origin_type', self::FINANCIAL_RETURN)->exists());
+    }
+
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
@@ -244,6 +259,7 @@ class CashMovement extends Model
     {
         return match ($this->origin_type) {
             null, 'manual' => 'Manual',
+            self::FINANCIAL_RETURN => 'Estorno / devolução financeira',
             AccountPayableInstallmentPayment::class => 'Pagamento de conta a pagar',
             AccountReceivableInstallmentPayment::class => 'Recebimento de conta a receber',
             default => Str::headline(class_basename((string) $this->origin_type)),

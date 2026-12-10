@@ -12,6 +12,7 @@ use App\Models\CashMovement;
 use App\Services\AccountPayable\AccountPayableService;
 use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Audit\AuditRecorder;
+use App\Services\Financial\CashMovementService;
 use App\Services\Financial\FinancialClassificationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -61,7 +62,7 @@ class ReconcileBankStatementGroupService
                 if ($type === 'cash_movement') {
                     $this->ensure(array_sum($charges) === 0, 'Movimentos já registrados não podem receber juros, multa ou desconto pela conciliação.');
                     $this->ensure($target->financial_account_id === $first->financial_account_id && $target->direction === $first->direction(), 'Movimento de outra conta bancária ou direção.');
-                    $this->ensure(! $target->reversed_at && ! $target->reversal_of_id && ! $target->hasStatementLinks(), 'Movimento estornado ou já conciliado.');
+                    $this->ensure($target->isReconcilable() && ! $target->hasStatementLinks(), 'Movimento estornado ou já conciliado.');
                     $days = max(0, (int) ($first->financialAccount?->reconciliation_date_tolerance_days ?? 3));
                     foreach ($lines as $line) {
                         $this->ensure(abs($line->transaction_date->diffInDays($target->transaction_date)) <= $days || filled($exceptionReason), 'Informe justificativa para conciliar movimentos fora da margem de data.');
@@ -135,23 +136,24 @@ class ReconcileBankStatementGroupService
         });
     }
 
-    public function reverse(BankStatementLine $line, ?int $userId, string $reason): void
+    public function reverse(BankStatementLine $line, ?int $userId, string $reason, bool $deleteCreated = true): void
     {
         if (DB::table('bank_reconciliation_groups')->where('id', $line->bank_reconciliation_group_id)->where('company_id', $line->company_id)->where('operation_type', 'retained_receipt_return')->exists()) {
             app(ReconcileRetainedReceiptReturnService::class)->unlink($line, (int) $userId, $reason);
 
             return;
         }
-        if (DB::table('bank_reconciliation_groups')->where('id', $line->bank_reconciliation_group_id)->where('company_id', $line->company_id)->where('operation_type', 'retained_receipt')->exists()) {
+        if ($deleteCreated && DB::table('bank_reconciliation_groups')->where('id', $line->bank_reconciliation_group_id)->where('company_id', $line->company_id)->where('operation_type', 'retained_receipt')->exists()) {
             app(ReceiptWithRetainedExpensesReversalService::class)->correct($line->company_id, $line->bank_reconciliation_group_id, (int) $userId, $reason);
 
             return;
         }
-        DB::transaction(function () use ($line, $userId, $reason) {
+        DB::transaction(function () use ($line, $userId, $reason, $deleteCreated) {
             $this->ensure(filled($reason), 'Informe o motivo do desfazimento.');
             $group = DB::table('bank_reconciliation_groups')->where('id', $line->bank_reconciliation_group_id)->where('company_id', $line->company_id)->lockForUpdate()->first();
             $this->ensure($group !== null, 'Grupo de conciliação não encontrado.');
-            $lines = BankStatementLine::query()->where('bank_reconciliation_group_id', $group->id)->orderBy('id')->lockForUpdate()->get();
+            $lines = BankStatementLine::query()->where('company_id', $line->company_id)->where('bank_reconciliation_group_id', $group->id)->orderBy('id')->lockForUpdate()->get();
+            $this->ensure($lines->count() === DB::table('bank_statement_lines')->where('company_id', $line->company_id)->where('bank_reconciliation_group_id', $group->id)->count(), 'Não é possível desfazer parcialmente um grupo com linhas fora de suas permissões.');
             foreach ($lines as $member) {
                 $this->ensure(in_array($member->reconciliation_status, [BankStatementLineStatus::RECONCILED, BankStatementLineStatus::NEEDS_REVIEW], true), 'O grupo contém linhas em situação incompatível.');
                 $member->cashMovements()->detach();
@@ -159,21 +161,31 @@ class ReconcileBankStatementGroupService
             $metadata = json_decode($group->metadata, true, flags: JSON_THROW_ON_ERROR);
             // Undo the latest payments first so their remaining balance is restored before
             // removing the earlier payment that introduced the installment's adjustments.
-            foreach (array_reverse($metadata['payments']) as $item) {
+            foreach ($deleteCreated ? array_reverse($metadata['payments'] ?? []) : [] as $item) {
                 $receivable = $item['type'] === 'receivable';
                 $model = $receivable ? AccountReceivableInstallmentPayment::class : AccountPayableInstallmentPayment::class;
-                $service = app($receivable ? AccountReceivableService::class : AccountPayableService::class);
                 $payment = $model::query()->where('company_id', $line->company_id)->lockForUpdate()->find($item['id']);
                 $this->ensure($payment !== null, 'Baixa do grupo não encontrada. O desfazimento foi cancelado.');
-                $this->ensure($service->deleteInstallmentPayment($payment), $service->getMessageUser() ?: 'Não foi possível desfazer a baixa.');
+                $movement = CashMovement::query()->where('company_id', $line->company_id)->where('origin_type', $payment::class)->where('origin_id', $payment->id)->lockForUpdate()->first();
+                $this->ensure($movement !== null, 'Movimento da baixa não encontrado.');
+                $this->ensure(! $movement->reversals()->exists(), 'A baixa possui estornos posteriores. Desfaça somente o vínculo e confira a exclusão do conjunto no Extrato Financeiro.');
+                $cash = app(CashMovementService::class);
+                $this->ensure($cash->deleteSafely($movement->fresh(), $userId), $cash->getMessageUser() ?: 'Não foi possível desfazer a baixa.');
             }
             foreach ($lines as $member) {
                 $history = $member->metadata ?? [];
                 $history['decision_history'][] = $history['decision'] ?? [];
-                $history['decision'] = ['type' => 'reconciliation_reversed', 'group_id' => $group->id, 'reason' => $reason, 'resolved_by' => $userId, 'resolved_at' => now()->toDateTimeString()];
-                $member->update(['bank_reconciliation_group_id' => null, 'reconciliation_status' => 'pending', 'reconciled_at' => null, 'needs_review_at' => null, 'review_reason' => null, 'metadata' => $history]);
-                $this->audit($member, 'group_reversed', $userId, ['group_id' => $group->id, 'reason' => $reason]);
+                $history['decision'] = ['type' => 'reconciliation_reversed', 'group_id' => $group->id, 'reason' => $reason, 'delete_created' => $deleteCreated, 'resolved_by' => $userId, 'resolved_at' => now()->toDateTimeString()];
+                $member->update(['bank_reconciliation_group_id' => null, 'cash_movement_id' => null, 'reconciliation_status' => 'pending', 'reconciled_at' => null, 'needs_review_at' => null, 'review_reason' => null, 'metadata' => $history]);
+                $this->audit($member, 'group_reversed', $userId, ['group_id' => $group->id, 'reason' => $reason, 'delete_created' => $deleteCreated]);
             }
+            $metadata['unlink'] = ['delete_created' => $deleteCreated, 'reason' => $reason, 'user_id' => $userId, 'at' => now()->toDateTimeString()];
+            $changes = ['metadata' => json_encode($metadata), 'updated_at' => now()];
+            // A retained receipt is also a financial operation: unlinking must not cancel its effects.
+            if ($group->operation_type !== 'retained_receipt') {
+                $changes += ['status' => 'cancelled', 'cancelled_at' => now(), 'cancelled_by' => $userId, 'cancellation_reason' => $reason];
+            }
+            DB::table('bank_reconciliation_groups')->where('company_id', $line->company_id)->where('id', $group->id)->update($changes);
             app(BankReconciliationQualityService::class)->reverse($line, $reason, $group->id);
         });
     }

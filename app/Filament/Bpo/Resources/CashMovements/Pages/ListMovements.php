@@ -41,6 +41,11 @@ class ListMovements extends ListRecords
             && $access->recordMatchesScopes($record, Filament::auth()->user(), $scopes);
     }
 
+    public function movementPermissionScopes(): array
+    {
+        return $this->movementPermissions ??= app(CompanyAuthorization::class)->effectivePermissions(Filament::auth()->user(), Filament::getTenant());
+    }
+
     public function canOperateTransfer(string $ability, CashMovement $record): bool
     {
         return $record->isTransfer() && $record->transferGroupMovements()

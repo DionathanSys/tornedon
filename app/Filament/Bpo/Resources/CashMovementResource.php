@@ -28,7 +28,8 @@ class CashMovementResource extends \App\Filament\Clusters\Financial\Resources\Ca
     {
         $table = CashMovementsTable::configure($table);
 
-        return $table->recordActions([ActionGroup::make([...MovementActions::records(), FinancialRecordAudit::historyAction()])->label('Ações')->icon('heroicon-o-bars-3')], RecordActionsPosition::BeforeColumns)
+        return $table->recordAction(null)
+            ->recordActions([ActionGroup::make([...MovementActions::records(), FinancialRecordAudit::historyAction()])->label('Ações')->icon('heroicon-o-bars-3')], RecordActionsPosition::BeforeColumns)
             ->toolbarActions(MovementActions::toolbar())
             ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->columnManagerColumns(['default' => 1, 'md' => 3])

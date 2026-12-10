@@ -714,21 +714,21 @@ class AccountReceivableService
         }
     }
 
-    public function deleteInstallmentPayment(AccountReceivableInstallmentPayment $payment): bool
+    public function deleteInstallmentPayment(AccountReceivableInstallmentPayment $payment, bool $correction = false): bool
     {
         $this->resetResponse();
 
         try {
-            return $this->financialTransaction(function () use ($payment) {
+            return $this->financialTransaction(function () use ($payment, $correction) {
                 InstallmentPaymentGuard::lock($payment->installment);
                 $payment = AccountReceivableInstallmentPayment::query()->lockForUpdate()->findOrFail($payment->id);
-                if ($payment->installment->accountReceivable->invoiceLinks()->exists()) {
+                if (! $correction && $payment->installment->accountReceivable->invoiceLinks()->exists()) {
                     app(InvoiceReceiptReversalService::class)->reverseManual($payment, auth()->id());
                     $this->setSuccess('Recebimento estornado; histórico da fatura preservado.');
 
                     return true;
                 }
-                if ((float) $payment->returned_amount > 0 || $payment->bank_confirmed_at !== null) {
+                if ((float) $payment->returned_amount > 0 || $payment->bank_confirmed_at !== null || ($correction && ($payment->bank_slip_id || $payment->pix_charge_id))) {
                     throw ValidationException::withMessages(['payment' => ['Recebimentos confirmados pelo banco ou devolvidos não podem ser excluídos.']]);
                 }
                 $userId = auth()->id();

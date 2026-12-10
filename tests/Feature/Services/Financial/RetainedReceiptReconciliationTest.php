@@ -202,6 +202,25 @@ class RetainedReceiptReconciliationTest extends TestCase
         $this->assertSame(4500.0, $this->bank->fresh()->current_balance);
     }
 
+    public function test_unlink_only_preserves_the_complete_retained_receipt_financial_operation(): void
+    {
+        $title = $this->installment();
+        $line = $this->line();
+        $group = $this->reconcile($line, $title);
+        $resolved = app(ResolveBankStatementLineService::class)->reverseReconciliation($line->fresh(), $this->user->id, 'Somente o vínculo bancário estava incorreto.', false);
+        $this->assertNotNull($resolved);
+        $this->assertSame('pending', $resolved->reconciliation_status->value);
+        $this->assertNull($resolved->bank_reconciliation_group_id);
+        $this->assertSame('confirmed', $group->fresh()->status);
+        $this->assertSame(0, Money::stored($title->fresh(), 'balance_amount'));
+        $this->assertSame(4500.0, $this->bank->fresh()->current_balance);
+        $this->assertTrue(AccountPayable::sole()->paid);
+        $this->assertDatabaseCount('bank_statement_allocations', 0);
+        $this->assertSame(2, CashMovement::effective()->count());
+        $this->assertSame(0, CashMovement::whereNotNull('reversal_of_id')->count());
+        $this->artisan('financial:audit-integrity', ['--company' => $this->company->id])->assertSuccessful();
+    }
+
     public function test_cancelled_operation_does_not_contribute_to_realized_dre_or_discounts(): void
     {
         $setup = app(SetupDreService::class);

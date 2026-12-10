@@ -6,18 +6,17 @@ use App\Enum\Financial\CashMovementDirection;
 use App\Filament\Clusters\Financial\Actions\RefreshChartAccountFromCategoryBulkAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\CreateTransferAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\EditTransferAction;
+use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\MovementFinancialActions;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\ReverseTransferAction;
 use App\Filament\Clusters\Financial\Resources\Components\FinancialRecordAudit;
 use App\Models\CashMovement;
 use App\Models\FinancialCategory;
-use App\Services\Financial\CashMovementService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\CreateAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Facades\Filament;
-use Filament\Notifications\Notification;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -42,6 +41,8 @@ class CashMovementsTable
             ->columnManagerTriggerAction(fn (Action $action) => $action->slideOver(false))
             ->modifyQueryUsing(fn (Builder $query) => $query
                 ->with(['financialAccount', 'financialCategory', 'counterpartyPartner', 'counterpartyFinancialAccount', 'company',
+                    'reversals', 'reversalOf.reversals', 'reversalOf.transferGroupRecords',
+                    'reversalOf.payablePayment.installment.accountPayable', 'reversalOf.receivablePayment.installment.accountReceivable',
                     'transferGroupRecords' => fn ($query) => $query->where('company_id', Filament::getTenant()->id)->withExists(['statementLines', 'statementAllocations']),
                     'payablePayment.installment.accountPayable.supplier', 'receivablePayment.installment.accountReceivable.customer'])
                 // Filament rebuilds the table query for each action context. Compile these
@@ -174,30 +175,7 @@ class CashMovementsTable
                         ->visible(fn ($record): bool => $record->origin_type === 'manual' && ! $record->isTransfer()),
                     EditTransferAction::make(),
                     ReverseTransferAction::make(),
-                    Action::make('delete_safely')
-                        ->label('Excluir')
-                        ->icon('heroicon-o-trash')
-                        ->color('danger')
-                        ->requiresConfirmation()
-                        ->modalHeading('Excluir movimento financeiro')
-                        ->modalDescription('Se este movimento veio de uma baixa de parcela, a baixa será desfeita e a conta voltará ao estado anterior. Movimentos conciliados serão preservados via estorno quando aplicável.')
-                        ->action(function (CashMovement $record): void {
-                            $service = app(CashMovementService::class);
-
-                            if (! $service->deleteSafely($record, Auth::id())) {
-                                Notification::make()
-                                    ->title($service->getMessageUser() ?: 'Não foi possível excluir o movimento.')
-                                    ->danger()
-                                    ->send();
-
-                                return;
-                            }
-
-                            Notification::make()
-                                ->title($service->getMessage() ?: 'Movimento financeiro excluído com sucesso.')
-                                ->success()
-                                ->send();
-                        }),
+                    ...MovementFinancialActions::make(),
                 ])
                     ->iconButton()
                     ->icon('heroicon-o-bars-3'),

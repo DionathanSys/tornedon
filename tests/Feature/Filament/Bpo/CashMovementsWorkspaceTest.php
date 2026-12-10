@@ -6,6 +6,8 @@ use App\Enum\FiscalDocument\NfeStatus;
 use App\Enum\FiscalDocument\Status;
 use App\Filament\Bpo\Resources\AccountPayableResource;
 use App\Filament\Bpo\Resources\AccountReceivableResource;
+use App\Filament\Bpo\Resources\BankStatementImports\LinesRelationManager;
+use App\Filament\Bpo\Resources\BankStatementImports\Pages\ViewImport;
 use App\Filament\Bpo\Resources\CashMovementResource;
 use App\Filament\Bpo\Resources\CashMovements\Pages\CreateMovement;
 use App\Filament\Bpo\Resources\CashMovements\Pages\EditMovement;
@@ -30,6 +32,7 @@ use App\Services\Access\CompanyTeamService;
 use App\Services\Access\PermissionCatalog;
 use App\Services\AccountPayable\AccountPayableService;
 use App\Services\AccountReceivable\AccountReceivableService;
+use App\Services\Financial\BankStatement\ResolveBankStatementLineService;
 use App\Services\Financial\CashMovementService;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
@@ -391,6 +394,87 @@ class CashMovementsWorkspaceTest extends TestCase
         $this->authenticate();
         Livewire::test(ListMovements::class)->callAction(TestAction::make('delete_safely')->table($movement))->assertHasNoActionErrors();
         $this->assertDatabaseMissing('cash_movements', ['id' => $movement->id]);
+    }
+
+    private function bankLine(array $changes = []): BankStatementLine
+    {
+        $import = BankStatementImport::create(['company_id' => $this->company->id, 'financial_account_id' => $this->source->id, 'source' => 'ofx', 'file_name' => 'correcao.ofx', 'status' => 'completed', 'created_by' => $this->user->id]);
+
+        return BankStatementLine::create(['company_id' => $this->company->id, 'bank_statement_import_id' => $import->id, 'financial_account_id' => $this->source->id,
+            'transaction_date' => today(), 'amount' => 100, 'description' => 'Recebimento bancário', 'reconciliation_status' => 'pending',
+            'external_id' => 'CORRECAO-'.$import->id, 'transaction_key' => 'CORRECAO-'.$import->id, 'metadata' => ['direction' => 'inflow'], ...$changes]);
+    }
+
+    public function test_statement_actions_link_an_existing_receipt_and_unlink_it_without_changing_the_payment(): void
+    {
+        [, $payment, $movement] = $this->originatingMovement(false);
+        $line = $this->bankLine();
+        $this->authenticate();
+        Livewire::test(ListMovements::class)
+            ->callAction(TestAction::make('open_reconciliation')->table($movement), data: ['line_id' => $line->id])
+            ->assertHasNoActionErrors();
+        $this->assertSame($movement->id, $line->fresh()->cash_movement_id);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        Livewire::test(ListMovements::class)
+            ->mountAction(TestAction::make('open_reconciliation')->table($movement))
+            ->assertActionMounted(TestAction::make('open_reconciliation')->table($movement));
+        Livewire::test(ListMovements::class)
+            ->callAction(TestAction::make('reverse_movement_reconciliation')->table($movement), data: ['line_id' => $line->id, 'mode' => 'keep', 'reason' => 'Vínculo incorreto.'])
+            ->assertHasNoActionErrors();
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->assertDatabaseHas('account_receivable_installment_payments', ['id' => $payment->id]);
+        $this->assertDatabaseCount('cash_movements', 1);
+    }
+
+    public function test_import_can_remove_the_created_receipt_in_one_action_without_posting_a_reversal(): void
+    {
+        [$title, , $old] = $this->originatingMovement(false);
+        $this->assertTrue(app(CashMovementService::class)->deleteSafely($old, $this->user->id));
+        $line = $this->bankLine();
+        $this->authenticate();
+        $service = app(ResolveBankStatementLineService::class);
+        $this->assertNotNull($service->reconcileWithReceivableInstallment($line, $title->installments()->first()->id, [], $this->user->id), $service->getMessageUser());
+        $line->refresh();
+        Livewire::test(LinesRelationManager::class, [
+            'ownerRecord' => $line->import, 'pageClass' => ViewImport::class,
+        ])->mountAction(TestAction::make('reverse_statement_line_reconciliation')->table($line))
+            ->assertActionDataSet(['mode' => 'delete_created'])
+            ->fillForm(['reason' => 'Conta a receber selecionada incorretamente.'])
+            ->callMountedAction()->assertHasNoActionErrors();
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->assertSame(300.0, $title->installments()->first()->balance_amount);
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+    }
+
+    public function test_reversal_action_uses_the_selected_date_and_delete_removes_the_complete_pair(): void
+    {
+        $movement = $this->manual(['transaction_date' => today()->subDays(30)]);
+        $this->authenticate();
+        Livewire::test(ListMovements::class)->callAction(TestAction::make('reverse_movement')->table($movement), data: [
+            'date' => today()->subDays(5)->toDateString(), 'reason' => 'Devolução efetiva.',
+        ])->assertHasNoActionErrors();
+        $reversal = $movement->reversals()->sole();
+        $this->assertSame(today()->subDays(5)->toDateString(), $reversal->transaction_date->toDateString());
+        Livewire::test(ListMovements::class)->callAction(TestAction::make('delete_safely')->table($reversal))->assertHasNoActionErrors();
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_read_only_financial_access_does_not_allow_unlinking_or_reversing_and_foreign_lines_cannot_be_selected(): void
+    {
+        $movement = $this->manual();
+        $line = $this->bankLine(['cash_movement_id' => $movement->id, 'reconciliation_status' => 'reconciled']);
+        $this->permissions(['cash_movements.view' => 'company']);
+        $this->authenticate();
+        Livewire::test(ListMovements::class)
+            ->assertActionHidden(TestAction::make('reverse_movement')->table($movement))
+            ->assertActionHidden(TestAction::make('reverse_movement_reconciliation')->table($movement))
+            ->assertActionHidden(TestAction::make('open_reconciliation')->table($movement));
+        DB::table('bank_statement_lines')->where('id', $line->id)->update(['cash_movement_id' => null, 'reconciliation_status' => 'pending', 'company_id' => Company::factory()->create()->id]);
+        $this->permissions(PermissionCatalog::templates()['Financeiro']);
+        Livewire::test(ListMovements::class)->callAction(TestAction::make('open_reconciliation')->table($movement), data: ['line_id' => $line->id])
+            ->assertHasActionErrors(['line_id']);
+        $this->assertNull($line->fresh()->cash_movement_id);
     }
 
     public function test_opening_and_saving_the_edit_modal_without_changes_preserves_the_amount(): void

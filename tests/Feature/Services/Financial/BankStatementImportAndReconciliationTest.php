@@ -31,9 +31,11 @@ use App\Models\FinancialCategory;
 use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\User;
+use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Company\CompanyOperationalResetService;
 use App\Services\Financial\BankStatement\BankReconciliationQualityReport;
 use App\Services\Financial\BankStatement\BankReconciliationQualityService;
+use App\Services\Financial\BankStatement\BankStatementCandidateEligibilityService;
 use App\Services\Financial\BankStatement\BankStatementMatchScorer;
 use App\Services\Financial\BankStatement\BankStatementMovementEligibilityService;
 use App\Services\Financial\BankStatement\GetBankReconciliationSuggestions;
@@ -43,6 +45,9 @@ use App\Services\Financial\BankStatement\ResolveBankStatementLineService;
 use App\Services\Financial\BankStatement\SearchBankReconciliationCandidates;
 use App\Services\Financial\BankStatement\SuggestBankReconciliationCompositions;
 use App\Services\Financial\BankStatement\SuggestBankStatementMatchesService;
+use App\Services\Financial\CashMovementService;
+use App\Services\Invoice\InvoiceFinancialLinkService;
+use App\Services\Invoice\InvoiceReceiptReversalService;
 use Filament\Facades\Filament;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
@@ -3057,6 +3062,190 @@ OFX;
         $this->assertSame('needs_review', $line->fresh()->reconciliation_status->value);
         $this->assertSame('MARIA PEREIRA', data_get($line->fresh()->metadata, 'raw.name'));
         $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    #[DataProvider('reconciledNameOnlyFlows')]
+    public function test_unlink_only_preserves_created_receipts_and_relinking_does_not_create_or_delete_a_payment(bool $group): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        $line = $this->importLine('CREDIT', '100.00', 'KEEP-CREATED');
+        if ($group) {
+            app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], 'receivable', [['id' => $installment->id, 'amount' => 100]], $this->user->id);
+        } else {
+            $this->assertNotNull($this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id));
+        }
+        $payment = AccountReceivableInstallmentPayment::sole();
+        $movement = CashMovement::sole();
+        $before = $movement->getRawOriginal();
+
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Apenas o vínculo estava errado.', false), $this->resolveService->getMessageUser());
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->assertSame($before, $movement->fresh()->getRawOriginal());
+        $this->assertSame(0.0, $installment->fresh()->balance_amount);
+        $this->assertDatabaseHas('account_receivable_installment_payments', ['id' => $payment->id]);
+        $this->assertDatabaseCount('cash_movements', 1);
+        $this->assertDatabaseCount('bank_statement_allocations', 0);
+
+        $this->assertNotNull($this->resolveService->reconcileWithCashMovement($line->fresh(), $movement->id, $this->user->id));
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        // The same movement is now pre-existing to this new decision, even though its origin is bank_statement.
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Corrigir novamente o vínculo.', true));
+        $this->assertDatabaseHas('account_receivable_installment_payments', ['id' => $payment->id]);
+        $this->assertDatabaseCount('cash_movements', 1);
+    }
+
+    #[DataProvider('reconciledNameOnlyFlows')]
+    public function test_removing_a_receipt_created_by_reconciliation_never_posts_a_reversal_in_the_current_month(bool $group): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        $line = $this->importLine('CREDIT', '100.00', 'DELETE-CREATED');
+        if ($group) {
+            app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], 'receivable', [['id' => $installment->id, 'amount' => 100]], $this->user->id);
+        } else {
+            $this->assertNotNull($this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id));
+        }
+        $this->travelTo(now()->parse('2026-05-11'));
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Baixa criada incorretamente.', true), $this->resolveService->getMessageUser());
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->travelBack();
+    }
+
+    public function test_unlink_only_preserves_a_manual_movement_created_by_the_import(): void
+    {
+        $line = $this->importLine('CREDIT', '100.00', 'KEEP-MANUAL');
+        $resolved = $this->resolveService->createManualMovement($line, ['financial_category_id' => $this->cashCategory->id], $this->user->id);
+        $movement = CashMovement::findOrFail($resolved->cash_movement_id);
+        $this->assertNotNull($this->resolveService->reverseReconciliation($resolved, $this->user->id, 'Preservar o movimento.', false));
+        $this->assertDatabaseHas('cash_movements', ['id' => $movement->id]);
+        $this->assertNull($movement->fresh()->reversed_at);
+    }
+
+    public function test_legacy_original_and_reversal_can_be_deleted_together_from_the_reversal_record(): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        $line = $this->importLine('CREDIT', '100.00', 'LEGACY-PAIR');
+        $resolved = $this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id);
+        $original = CashMovement::findOrFail($resolved->cash_movement_id);
+        $payment = AccountReceivableInstallmentPayment::sole();
+        // Reproduce the old path: deleting a reconciled receipt left its original and a reversal.
+        $receivables = app(AccountReceivableService::class);
+        $this->assertTrue($receivables->deleteInstallmentPayment($payment));
+        $reversal = $original->reversals()->sole();
+        $cash = app(CashMovementService::class);
+        $this->assertFalse($cash->deleteSafely($reversal, $this->user->id));
+        $this->assertDatabaseCount('cash_movements', 2);
+
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Desvincular baixa legada já removida.', false));
+        $this->assertTrue($cash->deleteSafely($reversal, $this->user->id), $cash->getMessageUser());
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertDatabaseHas('audit_entries', ['auditable_type' => CashMovement::class, 'auditable_id' => $original->id, 'event' => 'financial_record.deleted']);
+        $this->assertDatabaseHas('audit_entries', ['auditable_type' => CashMovement::class, 'auditable_id' => $reversal->id, 'event' => 'financial_record.deleted']);
+    }
+
+    public function test_actual_receipt_return_uses_selected_date_reopens_balance_and_preserves_reconciliation(): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        $line = $this->importLine('CREDIT', '100.00', 'ACTUAL-RETURN');
+        $resolved = $this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id);
+        $movement = CashMovement::findOrFail($resolved->cash_movement_id);
+        $cash = app(CashMovementService::class);
+        $reversal = $cash->reverseMovement($movement, '2026-05-05', 'Devolução efetiva ao cliente.', $this->user->id);
+        $this->assertNotNull($reversal, $cash->getMessageUser());
+        $this->assertSame('2026-05-05', $reversal->transaction_date->toDateString());
+        $this->assertSame(CashMovementDirection::OUTFLOW, $reversal->direction);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertSame('reconciled', $line->fresh()->reconciliation_status->value);
+        $this->assertSame($movement->id, $line->fresh()->cash_movement_id);
+        $this->assertNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Não remover uma devolução posterior junto com a conciliação.', true));
+        $this->assertSame('reconciled', $line->fresh()->reconciliation_status->value);
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertNull($cash->reverseMovement($movement, '2026-05-06', 'Não duplicar a devolução.', $this->user->id));
+        $this->assertDatabaseCount('cash_movements', 2);
+        $returnLine = $this->importLine('DEBIT', '-100.00', 'RETURN-BANK-LINE');
+        $returnLine->update(['transaction_date' => '2026-05-05']);
+        $this->assertTrue(app(BankStatementCandidateEligibilityService::class)->movementsForLine($returnLine)->whereKey($reversal->id)->exists());
+        $this->assertNotNull($this->resolveService->reconcileWithCashMovement($returnLine, $reversal->id, $this->user->id), $this->resolveService->getMessageUser());
+        $this->assertNotNull($this->resolveService->reverseReconciliation($returnLine->fresh(), $this->user->id, 'Corrigir somente o vínculo da devolução.', false));
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Corrigir o vínculo do recebimento original.', false));
+        $this->assertNotNull($this->resolveService->reconcileWithCashMovement($line->fresh(), $movement->id, $this->user->id), $this->resolveService->getMessageUser());
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertDatabaseCount('cash_movements', 2);
+    }
+
+    public function test_actual_payable_return_reopens_the_installment_and_does_not_unlink_the_original_payment(): void
+    {
+        $installment = $this->createPayableInstallmentForRollback();
+        $line = $this->importLine('DEBIT', '-100.00', 'PAYABLE-RETURN');
+        $resolved = $this->resolveService->reconcileWithPayableInstallment($line, $installment->id, [], $this->user->id);
+        $movement = CashMovement::findOrFail($resolved->cash_movement_id);
+        $cash = app(CashMovementService::class);
+        $reversal = $cash->reverseMovement($movement, '2026-05-05', 'Valor devolvido pelo fornecedor.', $this->user->id);
+        $this->assertNotNull($reversal, $cash->getMessageUser());
+        $this->assertSame(CashMovementDirection::INFLOW, $reversal->direction);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertSame('reconciled', $line->fresh()->reconciliation_status->value);
+        $this->assertSame(100.0, (float) AccountPayableInstallmentPayment::sole()->returned_amount);
+        $this->assertDatabaseCount('cash_movements', 2);
+    }
+
+    public function test_deletion_is_blocked_if_only_the_reversal_is_still_reconciled(): void
+    {
+        $original = $this->createCashMovement(CashMovementDirection::INFLOW, 100);
+        $reversal = $this->createCashMovement(CashMovementDirection::OUTFLOW, 100, ['reversal_of_id' => $original->id, 'origin_type' => null]);
+        $line = $this->importLine('DEBIT', '-100.00', 'LINKED-REVERSAL');
+        $line->update(['cash_movement_id' => $reversal->id, 'reconciliation_status' => 'reconciled']);
+        $cash = app(CashMovementService::class);
+        $this->assertFalse($cash->deleteSafely($original, $this->user->id));
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertSame($reversal->id, $line->fresh()->cash_movement_id);
+    }
+
+    public function test_failed_receipt_correction_restores_the_bank_link_without_creating_a_reversal(): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        $line = $this->importLine('CREDIT', '100.00', 'BLOCKED-CORRECTION');
+        $this->assertNotNull($this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id));
+        AccountReceivableInstallmentPayment::sole()->update(['bank_confirmed_at' => now()]);
+        $this->assertNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Não pode remover confirmação bancária.', true));
+        $this->assertSame('reconciled', $line->fresh()->reconciliation_status->value);
+        $this->assertNotNull($line->fresh()->cash_movement_id);
+        $this->assertDatabaseCount('cash_movements', 1);
+        $this->assertSame(0.0, $installment->fresh()->balance_amount);
+    }
+
+    public function test_correcting_an_invoice_receipt_removes_the_mistake_without_reversing_or_removing_the_invoice_link(): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        app(InvoiceFinancialLinkService::class)->recordGenerated($installment->accountReceivable, $this->user->id);
+        $link = $installment->accountReceivable->invoiceLinks()->sole();
+        $line = $this->importLine('CREDIT', '100.00', 'INVOICE-CORRECTION');
+        $this->assertNotNull($this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id));
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Recebimento de fatura lançado incorretamente.', true), $this->resolveService->getMessageUser());
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
+        $this->assertNotNull($link->fresh());
+        $this->assertSame([], app(InvoiceReceiptReversalService::class)->blockers($installment->accountReceivable->fresh()));
+    }
+
+    public function test_an_old_invoice_correction_pair_can_be_removed_when_the_receipt_was_preserved_as_returned(): void
+    {
+        $installment = $this->createReceivableInstallmentForRollback();
+        app(InvoiceFinancialLinkService::class)->recordGenerated($installment->accountReceivable, $this->user->id);
+        $line = $this->importLine('CREDIT', '100.00', 'OLD-INVOICE-PAIR');
+        $this->assertNotNull($this->resolveService->reconcileWithReceivableInstallment($line, $installment->id, [], $this->user->id));
+        $payment = AccountReceivableInstallmentPayment::sole();
+        app(InvoiceReceiptReversalService::class)->reverseManual($payment, $this->user->id);
+        $this->assertNotNull($this->resolveService->reverseReconciliation($line->fresh(), $this->user->id, 'Desvincular correção antiga.', false));
+        $cash = app(CashMovementService::class);
+        $this->assertTrue($cash->deleteSafely(CashMovement::whereNotNull('reversal_of_id')->sole(), $this->user->id), $cash->getMessageUser());
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+        $this->assertSame(100.0, $installment->fresh()->balance_amount);
     }
 
     private function buildNamedOfx(?string $name, string $fitid = 'NAME-ONLY'): string

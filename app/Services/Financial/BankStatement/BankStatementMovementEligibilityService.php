@@ -56,7 +56,7 @@ class BankStatementMovementEligibilityService
             $errors['cash_movement_id'][] = 'A direção do movimento deve ser igual à direção da linha do extrato.';
         }
 
-        if ($movement->reversed_at || $movement->reversal_of_id) {
+        if (! $movement->isReconcilable()) {
             $errors['cash_movement_id'][] = 'Movimento estornado não pode ser conciliado.';
         }
 

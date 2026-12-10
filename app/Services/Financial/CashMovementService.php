@@ -10,15 +10,20 @@ use App\Models\Company;
 use App\Models\FinancialAccount;
 use App\Models\FinancialCategory;
 use App\Models\Partner;
+use App\Services\Access\RoleRecordScope;
 use App\Services\AccountPayable\AccountPayableService;
+use App\Services\AccountPayable\Actions\Installment\SyncAccountPayableStatusFromInstallmentsAction;
 use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Audit\AuditRecorder;
+use App\Support\Financial\GroupedFinancialEffect;
 use App\Support\Financial\InstallmentDescription;
+use App\Support\Financial\InstallmentPaymentGuard;
 use App\Support\Financial\Money;
 use App\Traits\HandlesServiceResponse;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -171,12 +176,16 @@ class CashMovementService
 
         try {
             return DB::transaction(function () use ($movement, $userId): bool {
-                $movement = $movement->fresh();
+                $movement = CashMovement::query()->where('company_id', $movement->company_id)->lockForUpdate()->find($movement->id);
 
                 if (! $movement) {
                     $this->setSuccess('Movimento financeiro já removido.');
 
                     return true;
+                }
+
+                if ($movement->reversal_of_id) {
+                    $movement = CashMovement::query()->where('company_id', $movement->company_id)->lockForUpdate()->findOrFail($movement->reversal_of_id);
                 }
 
                 if ($movement->isTransfer()) {
@@ -185,16 +194,46 @@ class CashMovementService
                     ]);
                 }
 
+                $related = $movement->reversals()->withoutGlobalScope(RoleRecordScope::class)->orderBy('id')->lockForUpdate()->get();
+                foreach ($related as $reversal) {
+                    if ((int) $reversal->financial_account_id !== (int) $movement->financial_account_id || $reversal->direction === $movement->direction || $reversal->reversals()->exists()) {
+                        throw ValidationException::withMessages(['movement' => ['O conjunto de estornos possui vínculos incompatíveis para exclusão.']]);
+                    }
+                }
+                foreach ($related->prepend($movement) as $item) {
+                    if ((int) $item->company_id !== (int) $movement->company_id
+                        || DB::table('bank_statement_lines')->where('cash_movement_id', $item->id)->exists()
+                        || DB::table('bank_statement_allocations')->where('cash_movement_id', $item->id)->exists()) {
+                        throw ValidationException::withMessages(['movement' => ['Desfaça a conciliação do registro original e de seus estornos antes de excluir.']]);
+                    }
+                    GroupedFinancialEffect::assertMutable($item);
+                }
+
+                // Delete the complete correction pair, never an isolated reversal.
+                foreach ($related->where('id', '!=', $movement->id) as $reversal) {
+                    $this->deleteStandaloneMovement($reversal, $userId);
+                }
+
                 if ($movement->origin_type === AccountReceivableInstallmentPayment::class && $movement->origin_id !== null) {
-                    $payment = AccountReceivableInstallmentPayment::query()->find($movement->origin_id);
+                    $payment = AccountReceivableInstallmentPayment::query()->where('company_id', $movement->company_id)->find($movement->origin_id);
 
                     if (! $payment) {
+                        if (DB::table('account_receivable_installment_payments')->where('id', $movement->origin_id)->exists()) {
+                            throw ValidationException::withMessages(['movement' => ['A baixa vinculada não está disponível para exclusão nesta empresa ou com suas permissões.']]);
+                        }
+
                         return $this->deleteStandaloneMovement($movement, $userId);
                     }
 
                     $service = app(AccountReceivableService::class);
 
-                    if (! $service->deleteInstallmentPayment($payment)) {
+                    if (Money::stored($payment, 'returned_amount') > 0 && $related->count() > 1
+                        && ! $payment->bank_confirmed_at && ! $payment->bank_slip_id && ! $payment->pix_charge_id
+                        && Money::sum($related->where('id', '!=', $movement->id), 'amount') === Money::stored($payment, 'returned_amount')) {
+                        $payment->update(['returned_amount' => '0.00']);
+                    }
+
+                    if (! $service->deleteInstallmentPayment($payment, correction: true)) {
                         throw ValidationException::withMessages([
                             'movement' => [$service->getMessageUser() ?: $service->getMessage() ?: 'Nao foi possivel desfazer o recebimento vinculado.'],
                         ]);
@@ -206,9 +245,13 @@ class CashMovementService
                 }
 
                 if ($movement->origin_type === AccountPayableInstallmentPayment::class && $movement->origin_id !== null) {
-                    $payment = AccountPayableInstallmentPayment::query()->find($movement->origin_id);
+                    $payment = AccountPayableInstallmentPayment::query()->where('company_id', $movement->company_id)->find($movement->origin_id);
 
                     if (! $payment) {
+                        if (DB::table('account_payable_installment_payments')->where('id', $movement->origin_id)->exists()) {
+                            throw ValidationException::withMessages(['movement' => ['A baixa vinculada não está disponível para exclusão nesta empresa ou com suas permissões.']]);
+                        }
+
                         return $this->deleteStandaloneMovement($movement, $userId);
                     }
 
@@ -242,6 +285,76 @@ class CashMovementService
             ]);
 
             return false;
+        }
+    }
+
+    /** An actual return is distinct from unlinking a bank reconciliation or deleting a mistake. */
+    public function reverseMovement(CashMovement $movement, string $date, string $reason, ?int $userId = null): ?CashMovement
+    {
+        $this->resetResponse();
+
+        try {
+            Validator::make(compact('date', 'reason'), [
+                'date' => ['required', 'date_format:Y-m-d'], 'reason' => ['required', 'string', 'max:2000'],
+            ])->validate();
+
+            return DB::transaction(function () use ($movement, $date, $reason, $userId) {
+                $movement = CashMovement::query()->where('company_id', $movement->company_id)->lockForUpdate()->findOrFail($movement->id);
+                GroupedFinancialEffect::assertMutable($movement);
+                if ($movement->isTransfer() || $movement->reversal_of_id || $movement->reversed_at || $movement->reversals()->exists()) {
+                    throw ValidationException::withMessages(['movement' => 'Use o fluxo próprio para transferências. Um registro já estornado não pode ser estornado novamente.']);
+                }
+                if ($date < $movement->transaction_date->toDateString()) {
+                    throw ValidationException::withMessages(['date' => 'A data do estorno não pode ser anterior ao movimento original.']);
+                }
+                $payment = match ($movement->origin_type) {
+                    AccountReceivableInstallmentPayment::class => AccountReceivableInstallmentPayment::query()->where('company_id', $movement->company_id)->lockForUpdate()->findOrFail($movement->origin_id),
+                    AccountPayableInstallmentPayment::class => AccountPayableInstallmentPayment::query()->where('company_id', $movement->company_id)->lockForUpdate()->findOrFail($movement->origin_id),
+                    default => null,
+                };
+                if ($payment && ($payment->bank_confirmed_at || $payment->getAttribute('bank_slip_id') || $payment->getAttribute('pix_charge_id') || Money::stored($payment, 'returned_amount') > 0)) {
+                    throw ValidationException::withMessages(['movement' => 'Pagamento bancário confirmado ou já devolvido exige o fluxo próprio de devolução.']);
+                }
+                $audit = app(AuditRecorder::class);
+                $before = $audit->snapshot($movement);
+                $reversal = new CashMovement($movement->only($movement->getFillable()));
+                $reversal->fill([
+                    'direction' => $movement->direction === CashMovementDirection::INFLOW ? CashMovementDirection::OUTFLOW : CashMovementDirection::INFLOW,
+                    'transaction_date' => $date, 'competence_date' => $date,
+                    'description' => 'Estorno: '.$movement->description, 'notes' => $reason,
+                    'origin_type' => CashMovement::FINANCIAL_RETURN, 'origin_id' => null, 'transfer_group_id' => null,
+                    'reversal_of_id' => $movement->id, 'reversed_at' => null,
+                    'created_by' => $userId, 'updated_by' => $userId,
+                ]);
+                $reversal->save();
+                $movement->update(['reversed_at' => now(), 'updated_by' => $userId]);
+                if ($payment) {
+                    InstallmentPaymentGuard::lock($payment->installment);
+                    $payment->update(['returned_amount' => Money::decimal(Money::stored($payment))]);
+                    if ($payment instanceof AccountReceivableInstallmentPayment) {
+                        app(AccountReceivableService::class)->resynchronizeAfterBankReturn($payment->installment->fresh());
+                    } else {
+                        app(AccountPayableService::class)->recalculatePayableInstallment($payment->installment->fresh());
+                        $sync = new SyncAccountPayableStatusFromInstallmentsAction($payment->installment->accountPayable);
+                        if ($sync->execute() === null || $sync->hasError()) {
+                            throw ValidationException::withMessages(['movement' => 'Não foi possível atualizar a conta a pagar.']);
+                        }
+                    }
+                }
+                $audit->recordModelEvent($movement, 'cash_movement.reversed', 'Estorno financeiro registrado', $before, $audit->snapshot($movement->fresh()), $userId, metadata: ['reason' => $reason, 'date' => $date, 'reversal_id' => $reversal->id]);
+                $this->setSuccess('Estorno registrado na data informada.');
+
+                return $reversal;
+            });
+        } catch (ValidationException $e) {
+            $this->setError('Não foi possível estornar o movimento.', $e->errors(), 422);
+
+            return null;
+        } catch (\Exception $e) {
+            Log::error('Erro ao estornar movimento financeiro.', ['movement_id' => $movement->id, 'exception' => $e]);
+            $this->setError('Erro ao estornar movimento financeiro.');
+
+            return null;
         }
     }
 
