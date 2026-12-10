@@ -11,6 +11,7 @@ use App\Filament\Operation\Widgets\AccountsChart;
 use App\Filament\Operation\Widgets\ProductionRequestChart;
 use App\Filament\Operation\Widgets\RevenueChart;
 use App\Filament\Operation\Widgets\StatsOverview;
+use App\Filament\Shared\Pages\AnnouncementHistory;
 use App\Http\Middleware\AuthorizeTenantPanel;
 use App\Models\Company;
 use Filament\Enums\DatabaseNotificationsPosition;
@@ -43,6 +44,7 @@ class OperationPanelProvider extends PanelProvider
             ->login()
             ->profile()
             ->tenant(Company::class)
+            ->pages([AnnouncementHistory::class])
             ->topbar(false)
             ->navigation(false)
             ->colors([

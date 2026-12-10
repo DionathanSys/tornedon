@@ -2,6 +2,8 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Shared\Pages\AnnouncementHistory;
+use App\Http\Middleware\AuthorizeTenantPanel;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Models\Company;
 use Filament\Enums\DatabaseNotificationsPosition;
@@ -35,6 +37,7 @@ class MobilePanelProvider extends PanelProvider
             ->login()
             ->profile()
             ->tenant(Company::class)
+            ->pages([AnnouncementHistory::class])
             ->colors([
                 'primary' => Color::Zinc,
             ])
@@ -61,7 +64,7 @@ class MobilePanelProvider extends PanelProvider
                 Authenticate::class,
                 EnsureActiveUser::class,
             ])
-            ->tenantMiddleware([\App\Http\Middleware\AuthorizeTenantPanel::class], isPersistent: true)
+            ->tenantMiddleware([AuthorizeTenantPanel::class], isPersistent: true)
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn () => new HtmlString(view('filament.mobile.head', [

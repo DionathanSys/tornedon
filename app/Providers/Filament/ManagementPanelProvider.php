@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Shared\Pages\AnnouncementHistory;
 use App\Http\Middleware\EnsureActiveUser;
 use Filament\Enums\DatabaseNotificationsPosition;
 use Filament\Http\Middleware\Authenticate;
@@ -46,6 +47,7 @@ class ManagementPanelProvider extends PanelProvider
             )
             ->pages([
                 Dashboard::class,
+                AnnouncementHistory::class,
             ])
             ->widgets([
                 AccountWidget::class,

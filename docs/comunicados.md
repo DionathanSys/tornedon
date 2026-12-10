@@ -1,0 +1,69 @@
+# Comunicados e novidades
+
+## Uso
+
+No painel **management → Gestao → Comunicados**, usuários com acesso de gestão
+podem criar, editar, publicar e excluir comunicados. O cadastro começa como
+rascunho. Informe título, resumo, detalhes em texto simples, tipo e destinos.
+Datas vazias significam início imediato e ausência de expiração.
+
+Cada destino combina painel e classe da página, apresentada por um nome amigável.
+Também é possível escolher todas as telas de um painel. As páginas de recursos
+(listagem, criação, edição e detalhes) são destinos independentes. O catálogo de
+telas é construído a partir dos recursos e páginas registrados no Filament;
+as páginas independentes de carteira e fluxo de caixa do BPO também estão incluídas.
+Renomear uma classe exige atualizar os destinos que apontavam para ela.
+
+Um comunicado com vários destinos tem **uma única leitura por usuário**, em todos
+os painéis, empresas e dispositivos. Textos diferentes para painéis diferentes
+devem ser publicados como comunicados separados. Alterar o texto não reinicia as
+leituras: mudanças relevantes devem gerar um novo comunicado.
+
+Os avisos aparecem no início da tela. Expandir detalhes não confirma leitura;
+o botão **Marcar como lido** confirma explicitamente. **Novidades** abre o histórico
+do painel, incluindo comunicados lidos e expirados, mas não rascunhos nem publicações
+futuras. No BPO, selecione uma empresa para acessar o histórico pela navegação.
+
+## Cache
+
+Configure o store específico em produção:
+
+```dotenv
+ANNOUNCEMENTS_CACHE_STORE=redis
+```
+
+Sem essa variável, o recurso segue `CACHE_STORE` (o padrão do projeto é `database`).
+O store Redis utiliza a conexão `cache` de `config/cache.php`. Depois de alterar
+o ambiente, atualize o cache de configuração conforme o processo de deploy.
+
+Os dados definitivos continuam nas tabelas `announcements`,
+`announcement_targets` e `announcement_reads`. O Redis guarda, por 900 segundos:
+
+- `announcements:catalog:{panel}`: conteúdo e destinos publicados daquele painel,
+  incluindo agendados ainda não expirados. Uma consulta com JOIN preenche a chave.
+- `announcements:reads:user:{id}`: lista dos IDs lidos pelo usuário. Um SELECT
+  preenche a chave, somente quando há candidatos para a tela atual.
+
+Listas vazias também são cacheadas. Tela, início e expiração são filtrados em memória
+a cada leitura. Não existe chave por empresa, ordem ou URL de registro.
+
+Com cache aquecido: uma leitura de catálogo e, se houver candidatos, uma leitura
+dos IDs lidos; **nenhum SELECT nas tabelas deste recurso**. Com cache frio: até dois
+SELECTs. Essa contagem não inclui autenticação, autorização, tenancy ou consultas
+da própria página. O histórico é paginado e consulta o banco ao ser aberto.
+
+Salvar/excluir um comunicado ou destino invalida os catálogos dos painéis após
+o commit. Marcar como lido valida o destino e a publicação no banco, faz uma escrita
+idempotente e invalida somente as leituras daquele usuário após o commit. A próxima
+leitura reconstrói o cache. Não há polling próprio: navegação/recarga carrega novos
+avisos. Uma tela já aberta em outro dispositivo atualiza na próxima navegação/recarga.
+
+Não use atualizações SQL diretas para editar publicações sem invalidar os catálogos:
+os observers são acionados pelas gravações via Eloquent utilizadas no management.
+
+## Instalação e verificação
+
+```sh
+php artisan migrate
+php artisan test tests/Feature/AnnouncementsTest.php
+```

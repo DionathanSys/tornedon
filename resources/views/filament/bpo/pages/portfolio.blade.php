@@ -1,4 +1,5 @@
 <div class="bpo-page" wire:poll.120s>
+    {{ \Filament\Support\Facades\FilamentView::renderHook(\Filament\View\PanelsRenderHook::PAGE_START, scopes: $this->getRenderHookScopes()) }}
     @php($portfolio = $this->portfolio())
     <header class="bpo-page-heading"><div><span class="bpo-eyebrow">VISÃO DA CARTEIRA</span><h1>Seu trabalho começa por aqui.</h1><p>Acompanhe as empresas atendidas e escolha onde atuar agora.</p></div><button type="button" class="bpo-button is-secondary" wire:click="$refresh" wire:loading.attr="disabled"><x-filament::icon icon="heroicon-o-arrow-path" /><span wire:loading.remove>Atualizar carteira</span><span wire:loading>Atualizando…</span></button></header>
     <section class="bpo-metrics" aria-label="Resumo operacional">

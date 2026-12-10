@@ -1,4 +1,5 @@
 <div class="bpo-page bpo-cash-flow" wire:poll.120s>
+    {{ \Filament\Support\Facades\FilamentView::renderHook(\Filament\View\PanelsRenderHook::PAGE_START, scopes: $this->getRenderHookScopes()) }}
     @php
         $report = $this->report();
         $options = $report['companies'] ?? app(\App\Services\Bpo\BpoAccessService::class)->companies(\Filament\Facades\Filament::auth()->user());

@@ -2,6 +2,8 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Shared\Pages\AnnouncementHistory;
+use App\Http\Middleware\AuthorizeTenantPanel;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Models\Company;
 use Filament\Enums\DatabaseNotificationsPosition;
@@ -49,6 +51,7 @@ class AdminPanelProvider extends PanelProvider
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
             ->pages([
                 Dashboard::class,
+                AnnouncementHistory::class,
             ])
             ->discoverWidgets(in: app_path('Filament/Clusters'), for: 'App\Filament\Clusters')
             ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
@@ -70,7 +73,7 @@ class AdminPanelProvider extends PanelProvider
                 Authenticate::class,
                 EnsureActiveUser::class,
             ])
-            ->tenantMiddleware([\App\Http\Middleware\AuthorizeTenantPanel::class], isPersistent: true)
+            ->tenantMiddleware([AuthorizeTenantPanel::class], isPersistent: true)
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn () => new HtmlString(view('pwa.meta', [

@@ -13,6 +13,8 @@ use App\Listeners\Quote\CreateRequisitionFromApprovedQuoteListener;
 use App\Listeners\Quote\CreateServiceOrderFromApprovedQuoteListener;
 use App\Listeners\Quote\UpdateQuoteItemsStatusListener;
 use App\Listeners\Quote\UpdateQuoteItemsStatusOnReopenListener;
+use App\Models\Announcement;
+use App\Models\AnnouncementTarget;
 use App\Models\AuditEntry;
 use App\Models\CommitmentBilling;
 use App\Models\CommitmentBillingBatch;
@@ -34,6 +36,7 @@ use App\Models\Requisition;
 use App\Models\RequisitionItem;
 use App\Models\ServiceOrder;
 use App\Models\User;
+use App\Observers\AnnouncementObserver;
 use App\Observers\FiscalDocumentObserver;
 use App\Observers\InvoiceObserver;
 use App\Observers\ProductionOrderObserver;
@@ -45,10 +48,12 @@ use App\Policies\CompanyPolicy;
 use App\Policies\ServiceOrderPolicy;
 use App\Policies\UserPolicy;
 use App\Services\Access\RoleAccessEnforcement;
+use App\Services\Announcements\AnnouncementPages;
 use App\Services\Email\Contracts\EmailProviderInterface;
 use App\Services\Email\Providers\ResendEmailProvider;
 use App\Services\Financial\BankStatement\BankReconciliationHistory;
 use App\Services\Hr\HrFinancialGuard;
+use Filament\Facades\Filament;
 use Filament\Support\Facades\FilamentView;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Database\Eloquent\Model;
@@ -68,6 +73,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->scoped(AnnouncementPages::class);
         $this->app->scoped(BankReconciliationHistory::class);
         $this->app->bind(\Filament\Auth\Http\Responses\Contracts\LoginResponse::class, LoginResponse::class);
 
@@ -97,6 +103,27 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Announcement::observe(AnnouncementObserver::class);
+        AnnouncementTarget::observe(AnnouncementObserver::class);
+
+        FilamentView::registerRenderHook(
+            PanelsRenderHook::PAGE_START,
+            function (array $scopes) {
+                $panel = Filament::getCurrentPanel()?->getId();
+                if (! $panel || ! Filament::auth()->check()) {
+                    return '';
+                }
+                $pages = app(AnnouncementPages::class)->pages($panel);
+                foreach ($scopes as $page) {
+                    if (isset($pages[$page])) {
+                        return view('filament.partials.page-announcements', compact('panel', 'page'));
+                    }
+                }
+
+                return '';
+            },
+        );
+
         app(RoleAccessEnforcement::class)->register();
         app(HrFinancialGuard::class)->register();
 
