@@ -64,7 +64,7 @@
                                 <span class="announcement-details-open">Recolher detalhes</span>
                                 <x-filament::icon icon="heroicon-o-chevron-down" />
                             </summary>
-                            <div class="announcement-details-content">{{ $announcement->details }}</div>
+                            <div class="announcement-details-content announcement-rich-content">{{ \App\Support\AnnouncementContent::render($announcement->details) }}</div>
                         </details>
                         @if ($announcement->read_at)
                             <footer class="announcement-card-footer">

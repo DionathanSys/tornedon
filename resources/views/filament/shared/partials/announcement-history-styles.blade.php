@@ -91,7 +91,7 @@
         .announcement-details-open, .announcement-details[open] .announcement-details-closed { display: none; }
         .announcement-details[open] .announcement-details-open { display: inline; }
         .announcement-details[open] summary svg { transform: rotate(180deg); }
-        .announcement-details-content { margin-top: .875rem; padding: 1rem 1.25rem; border: 1px solid var(--ah-border); border-radius: .65rem; background: var(--ah-soft); color: var(--ah-text); font-size: .875rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .announcement-details-content { margin-top: .875rem; padding: 1rem 1.25rem; border: 1px solid var(--ah-border); border-radius: .65rem; background: var(--ah-soft); color: var(--ah-text); font-size: .875rem; line-height: 1.9; overflow-wrap: anywhere; }
         .announcement-card-footer { display: flex; align-items: center; gap: .4rem; padding: .7rem 1.5rem .7rem 5.15rem; border-top: 1px solid var(--ah-border); color: var(--ah-muted); font-size: .7rem; }
         .announcement-card-footer svg { width: .85rem; height: .85rem; }
         .announcements-pagination { margin-top: 1.5rem; padding: 1rem; background: var(--ah-surface); border: 1px solid var(--ah-border); border-radius: .875rem; }
@@ -123,3 +123,4 @@
         }
     </style>
 @endonce
+@include('filament.shared.partials.announcement-rich-content-styles')

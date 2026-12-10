@@ -47,7 +47,8 @@
         .announcement-window-item p { margin-top: .4rem; color: var(--aw-muted); font-size: .825rem; line-height: 1.75; }
         .announcement-window-item details { margin-top: .75rem; font-size: .8rem; }
         .announcement-window-item summary { width: fit-content; cursor: pointer; color: var(--aw-accent); font-weight: 550; }
-        .announcement-window-details { margin-top: .65rem; padding: .875rem; border-radius: .5rem; background: var(--aw-soft); line-height: 1.85; white-space: pre-wrap; }
+        .announcement-window-details { margin-top: .65rem; padding: .875rem; border-radius: .5rem; background: var(--aw-soft); line-height: 1.85; }
         .announcement-window-item > .fi-btn { margin-top: 1rem; }
     </style>
 @endonce
+@include('filament.shared.partials.announcement-rich-content-styles')

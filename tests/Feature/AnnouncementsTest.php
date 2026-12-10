@@ -15,6 +15,7 @@ use App\Models\Company;
 use App\Models\User;
 use App\Services\Announcements\AnnouncementPages;
 use App\Services\Announcements\AnnouncementService;
+use App\Support\AnnouncementContent;
 use Filament\Facades\Filament;
 use Filament\Pages\Dashboard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -254,5 +255,51 @@ class AnnouncementsTest extends TestCase
         $this->expectException(CannotUpdateLockedPropertyException::class);
         Livewire::test(PageAnnouncements::class, ['panel' => 'management', 'page' => CreateAnnouncement::class])
             ->set('panel', 'mobile');
+    }
+
+    public function test_rich_details_can_be_saved_and_rendered_in_both_surfaces_with_emojis(): void
+    {
+        Filament::setCurrentPanel('management');
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $item = $this->announcement('management', CreateAnnouncement::class);
+        $details = '<p>🚀 <strong>Aprovação obrigatória</strong> com <em>mais controle</em>.</p><ul><li>Confira as regras 📋</li></ul>';
+
+        Livewire::test(EditAnnouncement::class, ['record' => $item->getRouteKey()])
+            ->fillForm(['title' => '✨ Nova aprovação', 'details' => $details])
+            ->call('save')->assertHasNoFormErrors();
+        $this->assertStringContainsString('<strong>Aprovação obrigatória</strong>', $item->fresh()->details);
+
+        $this->get('/management/novidades')->assertOk()->assertSee('✨ Nova aprovação')
+            ->assertSee('<strong>Aprovação obrigatória</strong>', false)->assertSee('<em>mais controle</em>', false)
+            ->assertSee('Confira as regras 📋')->assertSee('<ul>', false);
+        Livewire::test(PageAnnouncements::class, ['panel' => 'management', 'page' => CreateAnnouncement::class])
+            ->assertSee('<strong>Aprovação obrigatória</strong>', false)->assertSee('Confira as regras 📋');
+    }
+
+    public function test_rich_details_remove_unsafe_markup(): void
+    {
+        $html = AnnouncementContent::render('<p>Seguro <strong>negrito</strong></p><script>alert(1)</script><a href="javascript:alert(1)" onclick="alert(1)">Link</a>')->toHtml();
+        $this->assertStringContainsString('<strong>negrito</strong>', $html);
+        $this->assertStringNotContainsString('<script', $html);
+        $this->assertStringNotContainsString('onclick', $html);
+        $this->assertStringNotContainsString('javascript:', $html);
+    }
+
+    public function test_legacy_plain_text_preserves_line_breaks_and_literal_angle_brackets(): void
+    {
+        $content = "Primeira linha ✨\nSegunda linha <limite> & detalhes";
+        $html = AnnouncementContent::render($content)->toHtml();
+        $this->assertStringContainsString('Primeira linha ✨', $html);
+        $this->assertStringContainsString('<br', $html);
+        $this->assertStringContainsString('&lt;limite&gt;', $html);
+
+        Filament::setCurrentPanel('management');
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $item = $this->announcement('management', attributes: ['details' => $content]);
+        Livewire::test(EditAnnouncement::class, ['record' => $item->getRouteKey()])
+            ->call('save')->assertHasNoFormErrors();
+        $savedHtml = AnnouncementContent::render($item->fresh()->details)->toHtml();
+        $this->assertStringContainsString('<br', $savedHtml);
+        $this->assertStringContainsString('&lt;limite&gt;', $savedHtml);
     }
 }

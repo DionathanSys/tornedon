@@ -15,6 +15,7 @@ use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -73,8 +74,14 @@ class AnnouncementResource extends Resource
         return $schema->components([
             TextInput::make('title')->label('Título')->required()->maxLength(255)->columnSpanFull(),
             Textarea::make('summary')->label('Resumo')->required()->maxLength(500)->rows(2)->columnSpanFull(),
-            Textarea::make('details')->label('Detalhes')->required()->rows(8)->columnSpanFull()
-                ->helperText('Texto simples. As quebras de linha são preservadas. Para mudanças relevantes, publique um novo comunicado: editar não reinicia as leituras.'),
+            RichEditor::make('details')->label('Detalhes')->required()->columnSpanFull()
+                ->toolbarButtons([
+                    ['bold', 'italic', 'underline', 'strike', 'link'],
+                    ['h2', 'h3', 'bulletList', 'orderedList', 'blockquote'],
+                    ['undo', 'redo'],
+                ])
+                ->fileAttachments(false)
+                ->helperText('Use a barra para formatar o texto. Emojis podem ser digitados ou colados, como ✨ 🚀 📋. Para mudanças relevantes, publique um novo comunicado: editar não reinicia as leituras.'),
             Select::make('type')->label('Tipo')->options(Announcement::TYPES)->default('feature')->required(),
             Toggle::make('is_published')->label('Publicado')->default(false),
             DateTimePicker::make('starts_at')->label('Exibir a partir de')->seconds(false),

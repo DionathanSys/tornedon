@@ -4,8 +4,15 @@
 
 No painel **management → Atualizações → Comunicados**, usuários com acesso de gestão
 podem criar, editar, publicar e excluir comunicados. O cadastro começa como
-rascunho. Informe título, resumo, detalhes em texto simples, tipo e destinos.
+rascunho. Informe título, resumo, detalhes com o editor visual, tipo e destinos.
 Datas vazias significam início imediato e ausência de expiração.
+
+Os detalhes aceitam negrito, itálico, sublinhado, texto riscado, subtítulos,
+listas, citações e links. Emojis podem ser digitados ou colados em qualquer campo
+de texto, inclusive título e resumo (por exemplo, ✨ 🚀 📋).
+A formatação aparece tanto no histórico quanto na janela flutuante. Comunicados
+antigos em texto simples continuam exibindo as quebras de linha e podem ser
+editados com o novo editor.
 
 Cada destino combina painel e classe da página, apresentada por um nome amigável.
 Também é possível escolher todas as telas de um painel. As páginas de recursos

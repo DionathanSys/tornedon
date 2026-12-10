@@ -87,7 +87,7 @@
                         <p>{{ $announcement['summary'] }}</p>
                         <details>
                             <summary>Ver detalhes</summary>
-                            <div class="announcement-window-details">{{ $announcement['details'] }}</div>
+                            <div class="announcement-window-details announcement-rich-content">{{ \App\Support\AnnouncementContent::render($announcement['details']) }}</div>
                         </details>
                         <x-filament::button size="sm" color="gray" wire:click="markRead({{ $announcement['id'] }})" wire:loading.attr="disabled">
                             Marcar como lido
