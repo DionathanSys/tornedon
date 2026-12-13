@@ -22,7 +22,7 @@ final class ReverseStatementLineReconciliationAction
             ->label('Desfazer conciliação')
             ->icon('heroicon-o-arrow-uturn-left')
             ->color('danger')
-            ->visible(fn (BankStatementLine $record): bool => $record->reconciliation_status === BankStatementLineStatus::RECONCILED || ($record->bank_reconciliation_group_id && $record->reconciliation_status === BankStatementLineStatus::NEEDS_REVIEW))
+            ->visible(fn (BankStatementLine $record): bool => $record->reconciliation_status === BankStatementLineStatus::RECONCILED || ($record->hasFinancialEffect() && $record->reconciliation_status === BankStatementLineStatus::NEEDS_REVIEW))
             ->modalDescription(fn (BankStatementLine $record): string => self::description($record))
             ->schema(fn (Schema $schema, BankStatementLine $record) => $schema->components(self::fields($record)))
             ->action(function (BankStatementLine $record, array $data): void {

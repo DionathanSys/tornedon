@@ -45,16 +45,7 @@ final class MovementFinancialActions
                     $service = app(CashMovementService::class);
                     self::notify($action, $service->reverseMovement($record, $data['date'], $data['reason'], auth()->id()) !== null, $service);
                 }),
-            Action::make('delete_safely')->label('Excluir registro')->icon('heroicon-o-trash')->color('danger')
-                ->visible(fn (CashMovement $record) => ! (($record->reversalOf ?? $record)->origin_type === 'manual' && filled(($record->reversalOf ?? $record)->transfer_group_id)))
-                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'delete', $livewire))
-                ->requiresConfirmation()->modalHeading('Excluir registro financeiro')
-                ->modalDescription(fn (CashMovement $record) => 'Serão removidos a baixa, quando houver, o movimento original e seus estornos associados. Nenhum novo estorno será criado. Desfaça os vínculos bancários antes de excluir. Registros: '.self::deletionRecords($record))
-                ->action(function (Action $action, CashMovement $record): void {
-                    abort_unless(self::can($record->fresh(), 'delete'), 403);
-                    $service = app(CashMovementService::class);
-                    self::notify($action, $service->deleteSafely($record, auth()->id()), $service);
-                }),
+            DeleteMovementAction::make(),
             Action::make('reverse_movement_reconciliation')->label('Desfazer conciliação')->icon('heroicon-o-link-slash')
                 ->visible(fn (CashMovement $record) => $record->hasStatementLinks())
                 ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'view', $livewire) && self::canBank('reverse', $livewire))
@@ -226,13 +217,6 @@ final class MovementFinancialActions
             : \App\Filament\Clusters\Financial\Resources\BankStatementImports\BankStatementImportResource::class;
 
         return $resource::getUrl('view', ['record' => $line->bank_statement_import_id]);
-    }
-
-    private static function deletionRecords(CashMovement $record): string
-    {
-        $original = $record->reversalOf ?? $record;
-
-        return $original->reversals()->get()->prepend($original)->map(fn ($item) => '#'.$item->id.' · '.$item->transaction_date->format('d/m/Y').' · R$ '.number_format((float) $item->amount, 2, ',', '.'))->implode('; ');
     }
 
     private static function notify(Action $action, bool $success, object $service): void

@@ -450,7 +450,8 @@ class ResolveBankStatementLineService
                     return $line->fresh();
                 }
 
-                if ($line->reconciliation_status !== BankStatementLineStatus::RECONCILED) {
+                if ($line->reconciliation_status !== BankStatementLineStatus::RECONCILED
+                    && ! ($line->reconciliation_status === BankStatementLineStatus::NEEDS_REVIEW && $line->hasFinancialEffect())) {
                     throw ValidationException::withMessages([
                         'line' => ['Somente linhas conciliadas podem ter a conciliação desfeita.'],
                     ]);

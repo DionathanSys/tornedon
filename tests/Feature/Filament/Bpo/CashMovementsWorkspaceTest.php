@@ -32,6 +32,7 @@ use App\Services\Access\CompanyTeamService;
 use App\Services\Access\PermissionCatalog;
 use App\Services\AccountPayable\AccountPayableService;
 use App\Services\AccountReceivable\AccountReceivableService;
+use App\Services\Financial\BankStatement\ReconcileBankStatementGroupService;
 use App\Services\Financial\BankStatement\ResolveBankStatementLineService;
 use App\Services\Financial\CashMovementService;
 use Filament\Actions\Testing\TestAction;
@@ -458,6 +459,146 @@ class CashMovementsWorkspaceTest extends TestCase
         $this->assertSame(today()->subDays(5)->toDateString(), $reversal->transaction_date->toDateString());
         Livewire::test(ListMovements::class)->callAction(TestAction::make('delete_safely')->table($reversal))->assertHasNoActionErrors();
         $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_delete_modal_identifies_original_and_reversal_and_resolves_both_links_without_leaving_the_modal(): void
+    {
+        $original = $this->manual(['amount' => 350, 'description' => 'Recebimento venda de equipamentos', 'manual_counterparty_name' => 'Cliente da baixa incorreta', 'transaction_date' => '2026-11-06']);
+        $cash = app(CashMovementService::class);
+        $reversal = $cash->reverseMovement($original, '2026-12-08', 'Estorno anterior a corrigir.', $this->user->id);
+        $this->assertNotNull($reversal, $cash->getMessageUser());
+        $first = $this->bankLine(['cash_movement_id' => $original->id, 'amount' => 350, 'description' => 'PIX recebido do cliente', 'reconciliation_status' => 'reconciled']);
+        $second = $this->bankLine(['cash_movement_id' => $reversal->id, 'amount' => 350, 'description' => 'Saída bancária vinculada ao estorno', 'reconciliation_status' => 'reconciled', 'metadata' => ['direction' => 'outflow']]);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($reversal));
+        $action = $page->instance()->getMountedAction();
+        $this->assertTrue($action->getModalSubmitAction()->isDisabled());
+        $html = $action->getModalContent()->render();
+        foreach (['Ação necessária', 'Movimento original #'.$original->id, 'Estorno #'.$reversal->id, $original->description, 'Cliente da baixa incorreta', 'Banco principal', $first->description, $second->description, 'correcao.ofx', 'Desfazer conciliações pendentes'] as $text) {
+            $this->assertStringContainsString($text, $html);
+        }
+
+        $page->callAction(TestAction::make('unlink_deletion_reconciliations'), data: ['reason' => 'Desvincular o par incorreto antes da exclusão.'])->assertHasNoErrors();
+        $this->assertSame('delete_safely', $page->instance()->getMountedAction()->getName());
+        $this->assertSame('pending', $first->fresh()->reconciliation_status->value);
+        $this->assertSame('pending', $second->fresh()->reconciliation_status->value);
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertFalse($page->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+        $this->assertStringContainsString('Sem conciliações pendentes', $page->instance()->getMountedAction()->getModalContent()->render());
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_delete_modal_blocks_on_a_reversal_link_even_when_original_has_no_link(): void
+    {
+        $original = $this->manual();
+        $reversal = app(CashMovementService::class)->reverseMovement($original, today()->toDateString(), 'Correção anterior.', $this->user->id);
+        $line = $this->bankLine(['cash_movement_id' => $reversal->id, 'reconciliation_status' => 'reconciled']);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($original));
+        $this->assertTrue($page->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+        $this->assertStringContainsString('Item bancário #'.$line->id, $page->instance()->getMountedAction()->getModalContent()->render());
+        $this->assertDatabaseCount('cash_movements', 2);
+    }
+
+    public function test_resolving_deletion_prerequisites_preserves_the_receipt_until_the_final_confirmation(): void
+    {
+        [$title, $payment, $movement] = $this->originatingMovement(false);
+        $this->bankLine(['cash_movement_id' => $movement->id, 'reconciliation_status' => 'reconciled']);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($movement));
+        $page->callAction(TestAction::make('unlink_deletion_reconciliations'), data: ['reason' => 'Regularizar conciliação para excluir a baixa incorreta.'])->assertHasNoErrors();
+        $this->assertDatabaseHas('account_receivable_installment_payments', ['id' => $payment->id]);
+        $this->assertSame(200.0, $title->installments()->first()->balance_amount);
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertDatabaseMissing('account_receivable_installment_payments', ['id' => $payment->id]);
+        $this->assertSame(300.0, $title->installments()->first()->balance_amount);
+    }
+
+    public function test_delete_modal_explains_missing_bank_permission_and_hides_the_unlink_action(): void
+    {
+        $movement = $this->manual();
+        $line = $this->bankLine(['cash_movement_id' => $movement->id, 'reconciliation_status' => 'reconciled']);
+        $permissions = PermissionCatalog::templates()['Financeiro'];
+        unset($permissions['bank_statements.reverse']);
+        $this->permissions($permissions);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($movement))
+            ->assertActionHidden(TestAction::make('unlink_deletion_reconciliations'));
+        $this->assertTrue($page->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+        $this->assertStringContainsString('Seu usuário não tem permissão', $page->instance()->getMountedAction()->getModalContent()->render());
+        $this->assertSame($movement->id, $line->fresh()->cash_movement_id);
+    }
+
+    public function test_delete_modal_unlinks_a_composed_group_and_preserves_the_other_movements_until_final_confirmation(): void
+    {
+        $movement = $this->manual();
+        $other = $this->manual(['description' => 'Outro recebimento válido do grupo']);
+        $line = $this->bankLine(['amount' => 150]);
+        app(ReconcileBankStatementGroupService::class)->reconcile($this->company->id, [$line->id], 'cash_movement', [['id' => $movement->id], ['id' => $other->id]], $this->user->id);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($movement));
+        $html = $page->instance()->getMountedAction()->getModalContent()->render();
+        $this->assertStringContainsString('Conciliação composta', $html);
+        $this->assertStringContainsString($other->description, $html);
+        $page->callAction(TestAction::make('unlink_deletion_reconciliations'), data: ['reason' => 'Remover somente um movimento indevido após desfazer o grupo.'])->assertHasNoErrors();
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertDatabaseCount('bank_statement_allocations', 0);
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertDatabaseMissing('cash_movements', ['id' => $movement->id]);
+        $this->assertDatabaseHas('cash_movements', ['id' => $other->id]);
+    }
+
+    public function test_admin_can_resolve_a_reconciliation_needing_review_and_delete_from_the_same_modal(): void
+    {
+        $movement = $this->manual();
+        $line = $this->bankLine(['cash_movement_id' => $movement->id, 'reconciliation_status' => 'needs_review', 'needs_review_at' => now(), 'review_reason' => 'Alteração do banco na reimportação.']);
+        $this->actingAs($this->owner);
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($this->company);
+        $page = Livewire::test(ListCashMovements::class)->mountAction(TestAction::make('delete_safely')->table($movement));
+        $this->assertTrue($page->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+        $page->callAction(TestAction::make('unlink_deletion_reconciliations'), data: ['reason' => 'Desfazer vínculo após revisão bancária.'])->assertHasNoErrors();
+        $this->assertSame('pending', $line->fresh()->reconciliation_status->value);
+        $this->assertNull($line->fresh()->needs_review_at);
+        $page->callMountedAction()->assertHasNoActionErrors();
+        $this->assertDatabaseMissing('cash_movements', ['id' => $movement->id]);
+    }
+
+    public function test_deletion_modal_does_not_disclose_bank_details_without_view_permission(): void
+    {
+        $movement = $this->manual();
+        $this->bankLine(['cash_movement_id' => $movement->id, 'reconciliation_status' => 'reconciled', 'description' => 'Descrição bancária restrita']);
+        $permissions = PermissionCatalog::templates()['Financeiro'];
+        unset($permissions['bank_statements.view']);
+        $this->permissions($permissions);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($movement))
+            ->assertActionHidden(TestAction::make('unlink_deletion_reconciliations'));
+        $action = $page->instance()->getMountedAction();
+        $this->assertTrue($action->getModalSubmitAction()->isDisabled());
+        $html = $action->getModalContent()->render();
+        $this->assertStringContainsString('fora das suas permissões de consulta', $html);
+        $this->assertStringNotContainsString('Descrição bancária restrita', $html);
+        $this->assertStringNotContainsString('correcao.ofx', $html);
+    }
+
+    public function test_failed_unlink_in_deletion_modal_rolls_back_every_link_and_keeps_the_movements(): void
+    {
+        $original = $this->manual();
+        $reversal = app(CashMovementService::class)->reverseMovement($original, today()->toDateString(), 'Correção antiga.', $this->user->id);
+        $first = $this->bankLine(['cash_movement_id' => $original->id, 'reconciliation_status' => 'reconciled']);
+        // Simulate a stale, inconsistent second link: the service must refuse it after processing the first.
+        $second = $this->bankLine(['cash_movement_id' => $reversal->id, 'reconciliation_status' => 'pending']);
+        $this->authenticate();
+        $page = Livewire::test(ListMovements::class)->mountAction(TestAction::make('delete_safely')->table($original));
+        $page->callAction(TestAction::make('unlink_deletion_reconciliations'), data: ['reason' => 'Testar desfazimento integral dos vínculos.'])->assertHasNoErrors();
+        $this->assertSame('unlink_deletion_reconciliations', $page->instance()->getMountedAction()->getName());
+        $this->assertSame('reconciled', $first->fresh()->reconciliation_status->value);
+        $this->assertSame($original->id, $first->fresh()->cash_movement_id);
+        $this->assertSame($reversal->id, $second->fresh()->cash_movement_id);
+        $this->assertDatabaseCount('cash_movements', 2);
     }
 
     public function test_read_only_financial_access_does_not_allow_unlinking_or_reversing_and_foreign_lines_cannot_be_selected(): void
