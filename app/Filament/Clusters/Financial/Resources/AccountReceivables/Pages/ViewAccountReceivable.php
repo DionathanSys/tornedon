@@ -2,9 +2,11 @@
 
 namespace App\Filament\Clusters\Financial\Resources\AccountReceivables\Pages;
 
+use App\Filament\Clusters\Financial\Actions\IgnoreFinancialAction;
 use App\Filament\Clusters\Financial\Concerns\RefreshesAccountSummary;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\AccountReceivableResource;
 use App\Filament\Clusters\Financial\Resources\Components\AccountSummary;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Schemas\Schema;
@@ -22,6 +24,12 @@ class ViewAccountReceivable extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [EditAction::make()];
+        return [
+            EditAction::make(),
+            ActionGroup::make([
+                IgnoreFinancialAction::make(),
+                IgnoreFinancialAction::make(restore: true),
+            ])->label('Mais ações')->button()->color('gray'),
+        ];
     }
 }

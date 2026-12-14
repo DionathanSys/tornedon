@@ -3,10 +3,12 @@
 namespace App\Filament\Clusters\Financial\Resources\AccountReceivables\Tables;
 
 use App\Enum\AccountReceivable\Status;
+use App\Filament\Clusters\Financial\Actions\IgnoreFinancialAction;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\AccountReceivableResource;
 use App\Filament\Clusters\Financial\Resources\Components\AccountSummary;
 use App\Filament\Clusters\Financial\Resources\Components\FinancialTableColumns;
 use App\Models\FinancialCategory;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
@@ -114,6 +116,10 @@ class AccountReceivablesTable
                 EditAction::make()
                     ->iconButton(),
                 ViewAction::make()->iconButton(),
+                ActionGroup::make([
+                    IgnoreFinancialAction::make(),
+                    IgnoreFinancialAction::make(restore: true),
+                ])->label('Mais ações')->tooltip('Mais ações'),
                 DeleteAction::make()
                     ->iconButton(),
             ])

@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Services\Financial;
 
+use App\Filament\Clusters\Financial\Resources\AccountPayableInstallments\AccountPayableInstallmentResource;
 use App\Filament\Clusters\Financial\Resources\AccountPayableInstallments\Pages\ListAccountPayableInstallments;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\AccountPayableResource;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\CreateAccountPayable;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\Pages\ViewAccountPayable;
 use App\Filament\Clusters\Financial\Resources\AccountPayables\RelationManagers\InstallmentsRelationManager;
+use App\Filament\Clusters\Financial\Resources\AccountReceivableInstallments\AccountReceivableInstallmentResource;
 use App\Filament\Clusters\Financial\Resources\AccountReceivableInstallments\Pages\ListAccountReceivableInstallments;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\AccountReceivableResource;
 use App\Filament\Clusters\Financial\Resources\AccountReceivables\Pages\CreateAccountReceivable;
@@ -118,16 +120,16 @@ class FinancialAccountWorkflowTest extends TestCase
     }
 
     #[DataProvider('domains')]
-    public function test_account_list_can_sort_counterparty_and_display_aggregated_open_balance(string $domain): void
+    public function test_account_list_redirects_to_installments(string $domain): void
     {
-        [, $account] = $this->account($domain);
         $resource = $domain === 'payable'
             ? AccountPayableResource::class
             : AccountReceivableResource::class;
-        $page = Livewire::test($resource::getPages()['index']->getPage())->sortTable('counterparty_label')->assertSuccessful();
-        $page->assertCanSeeTableRecords([$account]);
-        $record = $page->instance()->getTableRecords()->first();
-        $this->assertSame(100.0, (float) $record->considered_balance / 100);
+        $installmentResource = $domain === 'payable'
+            ? AccountPayableInstallmentResource::class
+            : AccountReceivableInstallmentResource::class;
+        Livewire::test($resource::getPages()['index']->getPage())
+            ->assertRedirect($installmentResource::getUrl('index'));
     }
 
     #[DataProvider('domains')]
@@ -247,22 +249,25 @@ class FinancialAccountWorkflowTest extends TestCase
     }
 
     #[DataProvider('domains')]
-    public function test_account_actions_are_only_available_on_installments(string $domain): void
+    public function test_account_and_installment_actions_can_ignore_and_restore_without_financial_movements(string $domain): void
     {
         $this->grantConsideration();
         [, $account] = $this->account($domain);
         $view = $domain === 'payable' ? ViewAccountPayable::class : ViewAccountReceivable::class;
-        $resource = $domain === 'payable' ? AccountPayableResource::class : AccountReceivableResource::class;
         $relation = $domain === 'payable'
             ? InstallmentsRelationManager::class
             : \App\Filament\Clusters\Financial\Resources\AccountReceivables\RelationManagers\InstallmentsRelationManager::class;
-        Livewire::test($view, ['record' => $account->id])
-            ->assertActionDoesNotExist('ignore_financial')
-            ->assertActionDoesNotExist('restore_consideration');
-        Livewire::test($resource::getPages()['index']->getPage())
-            ->assertCanSeeTableRecords([$account])
-            ->assertTableActionDoesNotExist('ignore_financial')
-            ->assertTableActionDoesNotExist('restore_consideration');
+        $accountPage = Livewire::test($view, ['record' => $account->id])
+            ->assertActionVisible('restore_consideration')
+            ->callAction('ignore_financial', ['reason' => 'Implantação das contas'])
+            ->assertHasNoActionErrors();
+        $this->assertSame(2, $account->installments()->whereNotNull('ignored_at')->count());
+
+        $accountPage
+            ->assertActionVisible('ignore_financial')
+            ->callAction('restore_consideration', ['reason' => 'Revisão das contas'])
+            ->assertHasNoActionErrors();
+        $this->assertSame(0, $account->installments()->whereNotNull('ignored_at')->count());
 
         $installments = $account->installments()->orderBy('id')->get();
         $page = Livewire::test($relation, [
