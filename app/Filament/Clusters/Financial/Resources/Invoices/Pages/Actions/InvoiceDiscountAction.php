@@ -82,7 +82,7 @@ class InvoiceDiscountAction
                 Text::make(function (Get $get): string {
                     $items = $get('items') ?? [];
                     $amount = self::amount($get('mode'), $get('value'), $items);
-                    $share = array_sum(array_column($items, 'share'));
+                    $share = array_sum(array_map(fn (array $item): float => (float) ($item['share'] ?? 0), $items));
                     $distributed = array_sum(self::previewDistribution($amount, $items));
                     $difference = $amount - $distributed;
 

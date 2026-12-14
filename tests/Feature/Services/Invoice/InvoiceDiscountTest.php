@@ -194,6 +194,40 @@ class InvoiceDiscountTest extends TestCase
         $this->assertSame(860.0, $invoice->fresh()->net_value);
     }
 
+    public function test_filament_can_clear_share_and_remove_discount_without_preview_errors(): void
+    {
+        [$invoice, $order, $item] = $this->draft();
+        app(InvoiceDiscountService::class)->apply($invoice, 90, ['service_order:'.$item->id => 100], null, $invoice->created_by);
+        $this->actingAs(User::findOrFail($invoice->created_by));
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        Filament::setTenant($order->company);
+
+        $component = Livewire::test(EditInvoice::class, ['record' => $invoice->id])
+            ->mountAction('invoiceDiscount');
+        $items = $component->get('mountedActions.0.data.items');
+        $key = array_key_first($items);
+
+        $component
+            ->set('mountedActions.0.data.mode', 'percentage')
+            ->set("mountedActions.0.data.items.{$key}.share", '');
+        $this->assertStringContainsString('Participação: 0,000000%', collect($component->instance()->getSchema('mountedActionSchema0')->getComponents())->last()->getContent());
+
+        $component
+            ->set("mountedActions.0.data.items.{$key}.share", '0')
+            ->set('mountedActions.0.data.value', '0');
+        $this->assertStringContainsString('Desconto definido: R$ 0,00', collect($component->instance()->getSchema('mountedActionSchema0')->getComponents())->last()->getContent());
+
+        $component
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $this->assertSame(0.0, $invoice->fresh()->invoice_discount_amount);
+        $this->assertSame(950.0, $invoice->fresh()->net_value);
+        $this->assertSame(0.0, $item->fresh()->invoice_discount_amount);
+        $this->assertSame('0.000000', $item->fresh()->invoice_discount_share_percentage);
+        $this->assertNull($invoice->fresh()->invoice_discount_signature);
+    }
+
     public function test_filament_keeps_distribution_open_and_explains_incomplete_shares(): void
     {
         [$invoice, $order, $item] = $this->draft();
