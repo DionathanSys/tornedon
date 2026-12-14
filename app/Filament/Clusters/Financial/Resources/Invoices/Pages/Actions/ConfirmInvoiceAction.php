@@ -176,7 +176,7 @@ final class ConfirmInvoiceAction
                                     ->default(function (Invoice $record): ?int {
                                         $serviceOptions = app(InvoiceService::class)->getNfseServiceOptions($record);
 
-                                        return count($serviceOptions) === 1 ? (int) array_key_first($serviceOptions) : null;
+                                        return $serviceOptions !== [] ? (int) array_key_first($serviceOptions) : null;
                                     })
                                     ->native(false)
                                     ->searchable()
@@ -198,7 +198,7 @@ final class ConfirmInvoiceAction
                                     ->label('Descrição do item da NFS-e')
                                     ->default(function (Invoice $record): string {
                                         $serviceOptions = app(InvoiceService::class)->getNfseServiceOptions($record);
-                                        $defaultServiceId = count($serviceOptions) === 1 ? (int) array_key_first($serviceOptions) : null;
+                                        $defaultServiceId = $serviceOptions !== [] ? (int) array_key_first($serviceOptions) : null;
 
                                         return app(InvoiceService::class)->buildNfseItemDescription(
                                             $record,
