@@ -63,16 +63,18 @@ class ItemsRelationManager extends RelationManager
                     ->label('Des. (%)')
                     ->width('1%')
                     ->visibleFrom('lg')
-                    ->toggleable(isToggledHiddenByDefault: false),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('discount_amount')
                     ->label('Des. (R$)')
                     ->money('BRL', true)
                     ->summarize(Sum::make('discount_amount')->label('Desc.')->money('BRL', 100))
-                    ->toggleable(isToggledHiddenByDefault: false),
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('invoice_discount_amount')->label('Desc. fechamento')->money('BRL')
-                    ->summarize(Sum::make()->money('BRL', 100)),
+                    ->summarize(Sum::make()->money('BRL', 100))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('invoiced_net_amount')->label('Líquido após fechamento')->money('BRL')
-                    ->summarize(Summarizer::make('invoiced_net_amount')->using(fn ($query) => $query->sum(DB::raw('total_amount - invoice_discount_amount')))->money('BRL', 100)),
+                    ->summarize(Summarizer::make('invoiced_net_amount')->using(fn ($query) => $query->sum(DB::raw('total_amount - invoice_discount_amount')))->money('BRL', 100))
+                    ->toggleable(),
                 TextColumn::make('observations')
                     ->label('Observações')
                     ->placeholder('Sem observações')

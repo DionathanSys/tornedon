@@ -123,7 +123,8 @@ class ServiceOrdersRelationManager extends RelationManager
             ->columns([
                 TextColumn::make('number')
                     ->label('Nº')
-                    ->searchable(),
+                    ->searchable()
+                    ->toggleable(),
                 TextColumn::make('customer.name')
                     ->label('Cliente')
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -139,9 +140,11 @@ class ServiceOrdersRelationManager extends RelationManager
                 TextColumn::make('discount_amount')
                     ->label('Valor do Desc. (R$)')
                     ->money('BRL')
-                    ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('invoice_discount_amount')->label('Desc. fechamento')->money('BRL'),
-                TextColumn::make('invoiced_net_amount')->label('Líquido faturado')->money('BRL'),
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('invoice_discount_amount')->label('Desc. fechamento')->money('BRL')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('invoiced_net_amount')->label('Líquido faturado')->money('BRL')
+                    ->toggleable(),
                 TextColumn::make('order_date')
                     ->label('Dt. Ordem')
                     ->date('d/m/Y')

@@ -62,17 +62,20 @@ class ServiceOrdersTable
                     ->searchable()
                     ->width('1%')
                     ->sortable()
-                    ->weight('bold'),
+                    ->weight('bold')
+                    ->toggleable(),
                 TextColumn::make('customer.name')
                     ->label('Cliente')
                     ->searchable()
                     ->sortable()
-                    ->limit(35),
+                    ->limit(35)
+                    ->toggleable(),
                 TextColumn::make('order_date')
                     ->label('Dt. Ordem')
                     ->date('d/m/Y')
                     ->width('1%')
-                    ->sortable(),
+                    ->sortable()
+                    ->toggleable(),
                 TextColumn::make('status')
                     ->label('Status')
                     ->width('1%')
@@ -138,7 +141,7 @@ class ServiceOrdersTable
                     ->formatStateUsing(fn ($state): string => 'R$ '.number_format((float) ($state ?? 0), 2, ',', '.'))
                     ->width('1%')
                     ->toggleable(isToggledHiddenByDefault: false),
-                TextColumn::make('closing_discount_total')->label('Desc. fechamento (geral)')->money('BRL')->toggleable()
+                TextColumn::make('closing_discount_total')->label('Desc. fechamento (geral)')->money('BRL')->toggleable(isToggledHiddenByDefault: true)
                     ->state(fn (ServiceOrder $record): float => round($record->invoice_discount_amount + ($record->requisition?->invoice_discount_amount ?? 0), 2)),
                 TextColumn::make('invoiced_grand_total_amount')->label('Líquido após fechamento (geral)')->money('BRL')->toggleable()
                     ->state(fn (ServiceOrder $record): float => round($record->grand_total_amount - $record->invoice_discount_amount - ($record->requisition?->invoice_discount_amount ?? 0), 2)),
@@ -157,7 +160,8 @@ class ServiceOrdersTable
                     ->label('Fatura')
                     ->sortable()
                     ->placeholder('Sem Fatura')
-                    ->url(fn ($record) => $record->invoice_id ? InvoiceResource::getUrl('edit', ['record' => $record->invoice_id]) : null),
+                    ->url(fn ($record) => $record->invoice_id ? InvoiceResource::getUrl('edit', ['record' => $record->invoice_id]) : null)
+                    ->toggleable(),
                 TextColumn::make('createdBy.name')
                     ->label('Criado por')
                     ->sortable()
