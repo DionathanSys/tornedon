@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Sales\Resources\Requisitions\Pages;
 
 use App\Enum\Requisition\Status;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\CancelRequisitionAction;
+use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\ChangeRequisitionCustomerAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\CloseRequisitionAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\DownloadRequisitionPdfAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\InvoiceRequisitionAction;
@@ -128,6 +129,8 @@ class EditRequisition extends EditRecord
                 UnlinkServiceOrderAction::make()
                     ->size(Size::Small)
                     ->tooltip('Desvincular ordem de serviço'),
+                ChangeRequisitionCustomerAction::make()
+                    ->size(Size::Small),
                 ViewInvoiceRequisitionAction::make()
                     ->size(Size::Small)
                     ->tooltip('Visualizar Fatura'),

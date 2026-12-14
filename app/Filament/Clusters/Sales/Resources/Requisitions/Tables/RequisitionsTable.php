@@ -5,6 +5,7 @@ namespace App\Filament\Clusters\Sales\Resources\Requisitions\Tables;
 use App\Enum\Requisition\Status;
 use App\Filament\Clusters\Sales\Resources\Components\SelectPartner;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\BulkInvoiceRequisitionAction;
+use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\ChangeRequisitionCustomerAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\DownloadRequisitionPdfAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\PreviewRequisitionPdfAction;
 use App\Filament\Clusters\Sales\Resources\Requisitions\Pages\Actions\UnlinkServiceOrderAction;
@@ -122,6 +123,7 @@ class RequisitionsTable
                     PreviewRequisitionPdfAction::make(),
                     DownloadRequisitionPdfAction::make(),
                     UnlinkServiceOrderAction::make(),
+                    ChangeRequisitionCustomerAction::make(),
                     EditAction::make(),
                     DeleteAction::make()
                         ->visible(fn (Model $record): bool => blank($record->invoice_id) && ! $record->items()->where('stock_consumed', true)->exists())
