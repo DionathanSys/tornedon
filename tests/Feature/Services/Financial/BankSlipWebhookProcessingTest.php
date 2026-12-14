@@ -215,10 +215,11 @@ class BankSlipWebhookProcessingTest extends TestCase
         $service = app(BankSlipWebhookService::class);
 
         $firstEvent = $service->ingest($connection, $payload, (string) json_encode($payload));
+        $otherBank = Bank::firstOrCreate(['code' => '77'], ['name' => 'Inter', 'is_active' => true]);
         $secondConnection = BankAccountConnection::create([
             'company_id' => $this->company->id,
             'financial_account_id' => $this->financialAccount->id,
-            'bank_id' => $connection->bank_id,
+            'bank_id' => $otherBank->id,
             'billing_provider_id' => $connection->billing_provider_id,
             'credentials' => [
                 'access_token' => 'test-token',

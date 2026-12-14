@@ -10,6 +10,7 @@ use App\Models\BankAccountConnection;
 use App\Models\BillingProvider;
 use App\Models\Company;
 use App\Models\FinancialAccount;
+use App\Models\IntegraBancosIssuer;
 use App\Models\User;
 use BackedEnum;
 use Filament\Actions\CreateAction;
@@ -55,6 +56,10 @@ class BankAccountConnectionResource extends Resource
             Section::make('Conexao')
                 ->columns(2)
                 ->schema([
+                    Select::make('integra_bancos_issuer_id')->label('Emitente Integra Bancos (novo fluxo)')->searchable()
+                        ->options(fn (Get $get): array => IntegraBancosIssuer::with('integration')->where('company_id', $get('company_id'))->where('status', 'registered')->get()
+                            ->mapWithKeys(fn ($issuer) => [$issuer->id => $issuer->company->name.' — '.$issuer->integration->environment])->all())
+                        ->helperText('Vincule para usar OAuth centralizado. Sem vínculo, as credenciais antigas continuam em uso.'),
                     Select::make('company_id')
                         ->label('Empresa')
                         ->options(fn (): array => Company::query()
@@ -116,6 +121,7 @@ class BankAccountConnectionResource extends Resource
                         ->required(),
                 ]),
             Section::make('Credenciais IntegraBancos')
+                ->visible(fn (Get $get): bool => blank($get('integra_bancos_issuer_id')))
                 ->description('Os valores sao gravados criptografados. Em uma edicao, deixe o campo vazio para manter o valor atual.')
                 ->columns(2)
                 ->schema([

@@ -92,6 +92,11 @@ class Company extends Model
         return $this->hasMany(BankAccountConnection::class);
     }
 
+    public function integraBancosIssuers(): HasMany
+    {
+        return $this->hasMany(IntegraBancosIssuer::class);
+    }
+
     public function fiscalProfile(): HasOne
     {
         return $this->hasOne(FiscalProfile::class);

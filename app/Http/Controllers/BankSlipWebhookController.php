@@ -26,7 +26,7 @@ final class BankSlipWebhookController extends Controller
         Log::info('BankSlipWebhookController: webhook recebido', $context);
 
         try {
-            $token = data_get($connection->credentials, 'webhook_token');
+            $token = data_get($connection->providerCredentials(), 'webhook_token');
             if (filled($token) && ! hash_equals((string) $token, (string) $request->header('X-Webhook-Token'))) {
                 Log::warning('BankSlipWebhookController: token rejeitado', $context + [
                     'reason' => $request->hasHeader('X-Webhook-Token') ? 'token_mismatch' : 'token_missing',

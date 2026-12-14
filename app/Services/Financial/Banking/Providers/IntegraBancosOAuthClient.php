@@ -2,13 +2,13 @@
 
 namespace App\Services\Financial\Banking\Providers;
 
-use IntegraBancos\SdkPHP\Auth;
+use Illuminate\Support\Facades\Http;
 
 class IntegraBancosOAuthClient
 {
     public function request(array $credentials, ?string $refreshToken, bool $production): array
     {
-        $required = [
+        $required = $refreshToken ? [] : [
             'client_id' => 'Client ID',
             'client_secret' => 'Client Secret',
         ];
@@ -32,6 +32,17 @@ class IntegraBancosOAuthClient
             throw new \InvalidArgumentException('Preencha os campos OAuth da conexão bancária: '.implode(', ', $missing).'.');
         }
 
-        return json_decode(json_encode(Auth::getAccessToken($credentials, $refreshToken, $production), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+        $payload = $refreshToken
+            ? ['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken]
+            : ['grant_type' => 'password', ...array_intersect_key($credentials, array_flip(['client_id', 'client_secret', 'username', 'password']))];
+        $base = $production ? 'https://api.integrabancos.com.br' : 'https://hom-api.integrabancos.com.br';
+        $response = Http::acceptJson()->asJson()->connectTimeout(10)->timeout(60)
+            ->post($base.'/api/v1/oauth/token', $payload);
+        $result = $response->json();
+        if (! is_array($result)) {
+            throw new IntegraBancosAuthenticationException('Resposta OAuth inválida (HTTP '.$response->status().').');
+        }
+
+        return $result;
     }
 }

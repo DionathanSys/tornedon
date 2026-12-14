@@ -72,7 +72,7 @@ Exemplo de estrutura para PIX Sicoob:
 }
 ```
 
-As credenciais de autenticação no banco precisam estar cadastradas na IntegraBancos pelo canal correspondente. Esta entrega não automatiza o provisionamento de emitentes nem o cadastro de credenciais bancárias nos endpoints `/credenciais`.
+O provisionamento de emitentes pelo Management e o cadastro de credenciais bancárias pelo Admin estão descritos em [INTEGRABANCOS-CONFIGURATION.md](INTEGRABANCOS-CONFIGURATION.md). O catálogo de bancos existente é reutilizado, com OAuth da softhouse centralizado por ambiente e credenciais bancárias separadas por modalidade.
 
 ### 2.2. Autenticação compartilhada e SDK
 
@@ -93,6 +93,8 @@ Boleto e PIX passaram a compartilhar a mesma gestão de tokens por conexão:
 - Proteção contra sobrescrever credenciais alteradas durante a renovação.
 - Preservação das demais credenciais ao atualizar os tokens.
 - Uma única renovação/repetição imediata da operação quando a API responde explicitamente código `23`, não autenticado.
+
+No fluxo centralizado, a sessão OAuth é compartilhada pelas conexões vinculadas à mesma integração da softhouse, com lock por integração. O refresh não exige Client ID/Secret; alterações da identidade OAuth invalidam os tokens anteriores. O transporte também reconhece HTTP 401 e valida TLS nos dois ambientes. Conexões antigas sem emitente vinculado mantêm o fluxo por conexão durante a transição.
 
 O transporte valida `x_api_key` e chave de criptografia de exatamente 32 bytes antes da operação. A criptografia e o hash continuam sob responsabilidade do SDK. Credenciais permanecem criptografadas no model e foram ocultadas de sua serialização padrão.
 

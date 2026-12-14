@@ -72,7 +72,7 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
         $payloadDocument = preg_replace('/\D+/', '', (string) ($payload['cnpj_cpf'] ?? '')) ?: '';
         $companyDocument = preg_replace('/\D+/', '', (string) $connection->company?->document_number) ?: '';
         $signature = trim((string) ($payload['assinatura'] ?? ''));
-        $credentials = (array) ($connection->credentials ?? []);
+        $credentials = $connection->providerCredentials();
         $encryptionKey = (string) ($credentials['secret_key'] ?? data_get($connection->settings, 'secret_key', ''));
 
         $reason = match (true) {

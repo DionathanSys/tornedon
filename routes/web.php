@@ -9,6 +9,7 @@ use App\Http\Controllers\ErrorTicketController;
 use App\Http\Controllers\FiscalDocumentCorrectionLetterController;
 use App\Http\Controllers\FiscalDocumentXmlExportDownloadController;
 use App\Http\Controllers\HrDocumentController;
+use App\Http\Controllers\IntegraBancosIssuerWebhookController;
 use App\Http\Controllers\NfeWebhookController;
 use App\Http\Controllers\PdfPreviewController;
 use App\Http\Controllers\PublicHrReceiptSignatureController;
@@ -51,6 +52,10 @@ Route::post('/webhook/nfe', [NfeWebhookController::class, 'handle'])
 
 Route::post('/webhook/bank-slips/{connection}', [BankSlipWebhookController::class, 'handle'])
     ->name('webhook.bank-slips')
+    ->withoutMiddleware([VerifyCsrfToken::class, 'auth', 'verified']);
+
+Route::post('/webhook/integrabancos/emitentes/{issuer}', IntegraBancosIssuerWebhookController::class)
+    ->name('webhook.integrabancos-issuer')
     ->withoutMiddleware([VerifyCsrfToken::class, 'auth', 'verified']);
 
 Route::post('/error-tickets/create', [ErrorTicketController::class, 'create'])
