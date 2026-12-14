@@ -82,6 +82,7 @@ class EmailDispatchesTable
                     ->label('Detalhes')
                     ->icon('heroicon-o-eye')
                     ->modalHeading(fn (EmailDispatch $record): string => "Detalhes do envio #{$record->id}")
+                    ->modalDescription('O status Enviado indica aceite pelo provedor, sem confirmar entrega na caixa de entrada. Consulte o ID da mensagem no provedor para verificar entrega ou rejeição.')
                     ->modalSubmitAction(false)
                     ->infolist([
                         TextEntry::make('document_type')
@@ -117,6 +118,10 @@ class EmailDispatchesTable
                             ->columnSpanFull(),
                         TextEntry::make('provider')
                             ->label('Provider')
+                            ->placeholder('-'),
+                        TextEntry::make('provider_message_id')
+                            ->label('ID da mensagem no provedor')
+                            ->copyable()
                             ->placeholder('-'),
                         TextEntry::make('attempts')
                             ->label('Tentativas'),

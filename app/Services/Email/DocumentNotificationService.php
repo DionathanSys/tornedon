@@ -10,6 +10,7 @@ use App\Enum\FiscalDocument\Status as FiscalDocumentStatus;
 use App\Enum\Requisition\Status as RequisitionStatus;
 use App\Enum\ServiceOrder\State as ServiceOrderState;
 use App\Jobs\SendDocumentNotificationJob;
+use App\Jobs\SendInvoiceEmailJob;
 use App\Models\CompanyEmailPolicy;
 use App\Models\CompanyPartner;
 use App\Models\CompanyPreference;
@@ -179,6 +180,19 @@ class DocumentNotificationService
             'status' => EmailDispatchStatus::PENDING,
             'error_message' => null,
         ]);
+
+        if ($dispatch->document_type === DocumentNotificationType::INVOICE && $dispatch->event === DocumentNotificationEvent::MANUAL) {
+            SendInvoiceEmailJob::dispatch(
+                invoiceId: (int) $dispatch->document_id,
+                subject: (string) $dispatch->subject,
+                body: html_entity_decode(strip_tags((string) $dispatch->rendered_body), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                userId: (int) auth()->id(),
+                additionalCc: $dispatch->cc ?? [],
+                dispatchId: $dispatch->id,
+            )->afterCommit();
+
+            return;
+        }
 
         SendDocumentNotificationJob::dispatch($dispatch->id)->afterCommit();
     }

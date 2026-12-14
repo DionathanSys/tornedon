@@ -2,9 +2,14 @@
 
 namespace App\Services\Invoice\Actions;
 
+use App\Enum\Email\DocumentNotificationEvent;
+use App\Enum\Email\DocumentNotificationType;
+use App\Enum\Email\EmailDispatchStatus;
 use App\Enums\AttachmentType;
+use App\Jobs\SendInvoiceEmailJob;
 use App\Models\CompanyPartner;
 use App\Models\CompanyPreference;
+use App\Models\EmailDispatch;
 use App\Models\FiscalDocument;
 use App\Models\Invoice;
 use App\Models\Requisition;
@@ -32,9 +37,66 @@ class SendInvoiceEmailAction
         private readonly EmailProviderInterface $emailProvider,
     ) {}
 
-    public function execute(Invoice $invoice, string $subject, string $body, int $userId): bool
+    public function queue(Invoice $invoice, string $subject, string $body, int $userId, array $additionalCc = []): EmailDispatch
     {
+        $dispatch = $this->createDispatch($invoice, $subject, $body, $additionalCc);
+
+        SendInvoiceEmailJob::dispatch(
+            invoiceId: (int) $invoice->id,
+            subject: $subject,
+            body: $body,
+            userId: $userId,
+            additionalCc: $additionalCc,
+            dispatchId: $dispatch->id,
+        )->afterCommit();
+
+        return $dispatch;
+    }
+
+    private function createDispatch(Invoice $invoice, string $subject, string $body, array $additionalCc): EmailDispatch
+    {
+        return EmailDispatch::query()->create([
+            'company_id' => $invoice->company_id,
+            'document_type' => DocumentNotificationType::INVOICE,
+            'document_id' => $invoice->id,
+            'event' => DocumentNotificationEvent::MANUAL,
+            'status' => EmailDispatchStatus::PENDING,
+            'subject' => trim($subject),
+            'rendered_subject' => trim($subject),
+            'rendered_body' => nl2br(e(trim($body))),
+            'cc' => $this->mergeEmails($additionalCc),
+            'idempotency_key' => (string) Str::uuid(),
+            'max_attempts' => 3,
+            'provider' => (string) config('email_notifications.provider', 'resend'),
+        ]);
+    }
+
+    public function execute(Invoice $invoice, string $subject, string $body, int $userId, array $additionalCc = [], ?int $dispatchId = null): bool
+    {
+        $this->resetResponse();
+        $dispatch = null;
+
         try {
+            $dispatch = $dispatchId === null
+                ? $this->createDispatch($invoice, $subject, $body, $additionalCc)
+                : EmailDispatch::query()
+                    ->where('company_id', $invoice->company_id)
+                    ->where('document_type', DocumentNotificationType::INVOICE->value)
+                    ->where('document_id', $invoice->id)
+                    ->where('event', DocumentNotificationEvent::MANUAL->value)
+                    ->findOrFail($dispatchId);
+
+            if ($dispatch->status === EmailDispatchStatus::SENT) {
+                $this->setSuccess();
+
+                return true;
+            }
+
+            $dispatch->update([
+                'status' => EmailDispatchStatus::PROCESSING,
+                'attempts' => $dispatch->attempts + 1,
+            ]);
+
             $invoice->loadMissing([
                 'customer',
                 'company',
@@ -79,6 +141,13 @@ class SendInvoiceEmailAction
             }
 
             [$to, $cc, $bcc] = $this->resolveRecipients($companyPartner);
+            $cc = $this->mergeEmails($cc, $additionalCc);
+            $dispatch->update([
+                'company_partner_id' => $companyPartner->id,
+                'to' => $to,
+                'cc' => $cc,
+                'bcc' => $bcc,
+            ]);
             if ($to === []) {
                 $this->setError('Nenhum destinatário válido foi encontrado para o cliente desta fatura.');
 
@@ -86,6 +155,22 @@ class SendInvoiceEmailAction
             }
 
             $attachments = $this->buildAttachments($invoice, $fiscalDocuments->all());
+            $manifest = array_map(static function (EmailAttachment $attachment): array {
+                $binary = base64_decode($attachment->contentBase64, true);
+
+                return [
+                    'kind' => $attachment->kind,
+                    'filename' => $attachment->filename,
+                    'mime' => $attachment->mimeType,
+                    'size' => strlen($binary ?: ''),
+                    'sha256' => hash('sha256', $binary ?: ''),
+                    'mode' => 'attachment',
+                ];
+            }, $attachments);
+            $dispatch->update([
+                'attachments_manifest' => $manifest,
+                'attachments_hash' => hash('sha256', json_encode($manifest) ?: ''),
+            ]);
 
             $htmlBody = nl2br(e(trim($body)));
 
@@ -103,7 +188,17 @@ class SendInvoiceEmailAction
 
             $providerResult = $this->emailProvider->send($message);
 
-            Log::info('SendInvoiceEmailAction: e-mail da fatura enviado com sucesso', [
+            $dispatch->update([
+                'status' => EmailDispatchStatus::SENT,
+                'provider_message_id' => $providerResult['provider_message_id'] ?? null,
+                'provider_payload' => $providerResult['provider_payload'] ?? null,
+                'sent_at' => now(),
+                'error_message' => null,
+                'last_error_at' => null,
+            ]);
+
+            Log::info('SendInvoiceEmailAction: e-mail da fatura aceito pelo provedor', [
+                'email_dispatch_id' => $dispatch->id,
                 'invoice_id' => $invoice->id,
                 'invoice_number' => $invoice->invoice_number,
                 'company_partner_id' => $companyPartner->id,
@@ -129,6 +224,14 @@ class SendInvoiceEmailAction
             $this->setError('Erro ao enviar e-mail da fatura: '.$e->getMessage());
 
             return false;
+        } finally {
+            if ($dispatch && $this->hasError()) {
+                $dispatch->update([
+                    'status' => EmailDispatchStatus::FAILED,
+                    'error_message' => $this->getMessage(),
+                    'last_error_at' => now(),
+                ]);
+            }
         }
     }
 

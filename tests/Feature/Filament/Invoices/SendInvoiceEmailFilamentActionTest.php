@@ -6,16 +6,18 @@ use App\Enum\FiscalDocument\DocumentModel;
 use App\Enum\FiscalDocument\Status as FiscalDocumentStatus;
 use App\Enum\Invoice\Status as InvoiceStatus;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\EditInvoice;
+use App\Jobs\SendInvoiceEmailJob;
 use App\Models\Company;
 use App\Models\CompanyPartner;
 use App\Models\Contact;
+use App\Models\EmailDispatch;
 use App\Models\FiscalDocument;
 use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\User;
-use App\Services\Invoice\Actions\SendInvoiceEmailAction as SendInvoiceEmailServiceAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Mockery;
 use Tests\TestCase;
@@ -91,18 +93,7 @@ class SendInvoiceEmailFilamentActionTest extends TestCase
             'confirmed_at' => now(),
         ]);
 
-        $service = Mockery::mock(SendInvoiceEmailServiceAction::class);
-        $service->shouldReceive('execute')
-            ->once()
-            ->withArgs(function (Invoice $record, string $subject, string $body, int $userId) use ($invoice, $user): bool {
-                return $record->is($invoice)
-                    && $subject === 'Assunto editado'
-                    && $body === 'Corpo editado'
-                    && $userId === $user->id;
-            })
-            ->andReturn(true);
-        $service->shouldReceive('hasError')->once()->andReturn(false);
-        $this->app->instance(SendInvoiceEmailServiceAction::class, $service);
+        Queue::fake();
 
         $this->actingAs($user);
         Filament::setCurrentPanel('admin');
@@ -116,9 +107,19 @@ class SendInvoiceEmailFilamentActionTest extends TestCase
             ->setActionData([
                 'subject' => 'Assunto editado',
                 'body' => 'Corpo editado',
+                'cc' => ['copia@example.com'],
             ])
             ->callMountedAction()
             ->assertHasNoActionErrors();
+
+        Queue::assertPushed(SendInvoiceEmailJob::class);
+        $dispatch = EmailDispatch::query()->sole();
+        $this->assertSame($company->id, $dispatch->company_id);
+        $this->assertSame($invoice->id, $dispatch->document_id);
+        $this->assertSame('pending', $dispatch->status->value);
+        $this->assertSame('Assunto editado', $dispatch->subject);
+        $this->assertSame('Corpo editado', $dispatch->rendered_body);
+        $this->assertSame(['copia@example.com'], $dispatch->cc);
     }
 
     protected function tearDown(): void

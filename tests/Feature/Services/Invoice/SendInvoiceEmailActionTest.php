@@ -10,10 +10,12 @@ use App\Enum\Requisition\Status as RequisitionStatus;
 use App\Enum\ServiceOrder\Priority as ServiceOrderPriority;
 use App\Enum\ServiceOrder\State as ServiceOrderState;
 use App\Enum\ServiceOrder\Type as ServiceOrderType;
+use App\Jobs\SendInvoiceEmailJob;
 use App\Models\Company;
 use App\Models\CompanyPartner;
 use App\Models\CompanyPreference;
 use App\Models\Contact;
+use App\Models\EmailDispatch;
 use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentPayload;
 use App\Models\Invoice;
@@ -22,6 +24,7 @@ use App\Models\Requisition;
 use App\Models\ServiceOrder;
 use App\Models\User;
 use App\Services\Email\Contracts\EmailProviderInterface;
+use App\Services\Email\DocumentNotificationService;
 use App\Services\Email\DTO\EmailMessage;
 use App\Services\Email\Providers\ResendEmailProvider;
 use App\Services\FiscalDocument\Actions\ConsultNfseAction;
@@ -32,6 +35,7 @@ use App\Services\Requisition\Actions\PrintRequisitionPdfAction;
 use App\Services\ServiceOrder\Actions\PrintServiceOrderPdfAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Mockery;
 use Tests\TestCase;
 
@@ -57,7 +61,7 @@ class SendInvoiceEmailActionTest extends TestCase
                 $filenames = collect($message->attachments)->map(fn ($attachment) => $attachment->filename)->all();
 
                 $this->assertSame(['cliente@example.com'], $message->to);
-                $this->assertSame(['financeiro@example.com'], $message->cc);
+                $this->assertSame(['financeiro@example.com', 'copia@example.com'], $message->cc);
                 $this->assertSame(['auditoria@example.com'], $message->bcc);
                 $this->assertSame('Assunto manual', $message->subject);
                 $this->assertSame('Mensagem manual', $message->text);
@@ -80,11 +84,22 @@ class SendInvoiceEmailActionTest extends TestCase
         $this->app->instance(EmailProviderInterface::class, $provider);
 
         $action = app(SendInvoiceEmailAction::class);
-        $result = $action->execute($invoice->fresh(), 'Assunto manual', 'Mensagem manual', 10);
+        $result = $action->execute($invoice->fresh(), 'Assunto manual', 'Mensagem manual', 10, ['copia@example.com', 'financeiro@example.com']);
 
         $this->assertTrue($result, (string) $action->getMessage());
         $this->assertTrue($action->isSuccess());
         $this->assertNotNull($companyPartner);
+        $dispatch = EmailDispatch::query()->sole();
+        $this->assertSame($invoice->company_id, $dispatch->company_id);
+        $this->assertSame($invoice->id, $dispatch->document_id);
+        $this->assertSame($companyPartner->id, $dispatch->company_partner_id);
+        $this->assertSame('manual', $dispatch->event->value);
+        $this->assertSame('sent', $dispatch->status->value);
+        $this->assertSame('msg-123', $dispatch->provider_message_id);
+        $this->assertSame(['id' => 'msg-123'], $dispatch->provider_payload);
+        $this->assertSame(['financeiro@example.com', 'copia@example.com'], $dispatch->cc);
+        $this->assertCount(5, $dispatch->attachments_manifest);
+        $this->assertNotNull($dispatch->sent_at);
     }
 
     public function test_it_sends_all_fiscal_documents_when_invoice_has_multiple_documents(): void
@@ -272,6 +287,57 @@ class SendInvoiceEmailActionTest extends TestCase
 
         $this->assertFalse($action->execute($invoice->fresh(), 'Assunto', 'Mensagem', 10));
         $this->assertStringContainsString('Não foi possível gerar o PDF da fatura.', (string) $action->getMessage());
+        $dispatch = EmailDispatch::query()->sole();
+        $this->assertSame('failed', $dispatch->status->value);
+        $this->assertStringContainsString('Não foi possível gerar o PDF da fatura.', $dispatch->error_message);
+        $this->assertNotNull($dispatch->last_error_at);
+    }
+
+    public function test_failed_manual_dispatch_retries_with_original_message_copies_and_attachments(): void
+    {
+        [$invoice] = $this->createInvoiceContext();
+        $this->mockInvoicePdf('invoice-pdf');
+        $this->mockFiscalDanfe(['danfe-content', 'danfe-content']);
+        $this->app->instance(EmailProviderInterface::class, new ResendEmailProvider);
+        config(['services.resend.key' => 'test-key']);
+        Http::preventStrayRequests();
+        Http::fakeSequence()->push(['message' => 'Falha temporária'], 500)->push(['id' => 'retry-id']);
+        Queue::fake();
+        $service = app(SendInvoiceEmailAction::class);
+        $body = "Olá & cliente.\nDocumentos <da fatura>.";
+        $dispatch = $service->queue($invoice, 'Assunto original', $body, 10, ['copia@example.com']);
+        Queue::assertPushed(SendInvoiceEmailJob::class, function (SendInvoiceEmailJob $job) use ($service): bool {
+            try {
+                $job->handle($service);
+                $this->fail('O envio deveria falhar na primeira tentativa.');
+            } catch (\RuntimeException $exception) {
+                $this->assertStringContainsString('Erro ao enviar e-mail via Resend:', $exception->getMessage());
+            }
+
+            return true;
+        });
+        $this->assertSame('failed', $dispatch->fresh()->status->value);
+
+        Queue::fake();
+        app(DocumentNotificationService::class)->requeue($dispatch->fresh());
+        Queue::assertPushed(SendInvoiceEmailJob::class, function (SendInvoiceEmailJob $job) use ($service): bool {
+            $job->handle($service);
+            // A repeated execution must not send the same successful dispatch again.
+            $job->handle($service);
+
+            return true;
+        });
+
+        $this->assertSame(1, EmailDispatch::query()->count());
+        $this->assertSame('sent', $dispatch->fresh()->status->value);
+        $this->assertSame(2, $dispatch->fresh()->attempts);
+        $this->assertSame('retry-id', $dispatch->fresh()->provider_message_id);
+        $this->assertNull($dispatch->fresh()->error_message);
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request): bool => $request['subject'] === 'Assunto original'
+            && $request['text'] === $body
+            && $request['cc'] === ['copia@example.com']
+            && count($request['attachments']) === 3);
     }
 
     protected function tearDown(): void

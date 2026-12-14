@@ -2,10 +2,11 @@
 
 namespace App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions;
 
-use App\Jobs\SendInvoiceEmailJob;
 use App\Models\Invoice;
 use App\Notification\NotifyService as notify;
+use App\Services\Invoice\Actions\SendInvoiceEmailAction as SendInvoiceEmailService;
 use Filament\Actions\Action;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Support\Icons\Heroicon;
@@ -30,6 +31,13 @@ final class SendInvoiceEmailAction
                     ->maxLength(255)
                     ->default(fn (Invoice $record): string => self::defaultSubject($record)),
 
+                TagsInput::make('cc')
+                    ->label('Cópia adicional (CC)')
+                    ->placeholder('Digite o e-mail e pressione Enter')
+                    ->helperText('Adiciona destinatários em cópia apenas neste envio, mantendo as cópias já configuradas.')
+                    ->nestedRecursiveRules(['email'])
+                    ->default([]),
+
                 Textarea::make('body')
                     ->label('Mensagem')
                     ->required()
@@ -40,14 +48,16 @@ final class SendInvoiceEmailAction
                 if (! $record->fiscalDocuments()->exists()) {
                     notify::error('A fatura não possui documento fiscal vinculado para envio.');
                     $action->halt();
+
                     return;
                 }
 
-                SendInvoiceEmailJob::dispatch(
-                    invoiceId: (int) $record->id,
+                app(SendInvoiceEmailService::class)->queue(
+                    invoice: $record,
                     subject: (string) ($data['subject'] ?? ''),
                     body: (string) ($data['body'] ?? ''),
                     userId: (int) Auth::id(),
+                    additionalCc: $data['cc'] ?? [],
                 );
 
                 notify::success('Envio do e-mail enfileirado com sucesso.');
@@ -66,7 +76,7 @@ final class SendInvoiceEmailAction
         $number = $invoice->invoice_number ?: $invoice->id;
         $customer = $invoice->customer?->name ?: 'cliente';
 
-        return implode(PHP_EOL . PHP_EOL, [
+        return implode(PHP_EOL.PHP_EOL, [
             "Olá, {$customer}.",
             "Segue em anexo a documentação da fatura {$number}, incluindo o PDF da fatura, os arquivos fiscais e os documentos operacionais vinculados.",
             'Em caso de dúvidas, permaneço à disposição.',

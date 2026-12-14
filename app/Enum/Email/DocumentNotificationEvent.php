@@ -8,6 +8,7 @@ enum DocumentNotificationEvent: string
     case CONFIRMED = 'confirmed';
     case REOPENED = 'reopened';
     case CANCELLED = 'cancelled';
+    case MANUAL = 'manual';
 
     public function description(): string
     {
@@ -16,6 +17,7 @@ enum DocumentNotificationEvent: string
             self::CONFIRMED => 'Confirmação',
             self::REOPENED => 'Reabertura',
             self::CANCELLED => 'Cancelamento',
+            self::MANUAL => 'Envio manual',
         };
     }
 
