@@ -55,14 +55,17 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
         });
     }
 
-    public function query(BankSlip $bankSlip): BankSlipProviderResult
+    public function query(BankSlip $bankSlip, bool $singleAttempt = false): BankSlipProviderResult
     {
         $bankSlip->loadMissing('connection.bank');
 
-        return $this->sendProviderRequest($bankSlip, 'query', fn (): array => $this->client->query([
+        $payload = [
             'codigo_banco' => (string) $bankSlip->connection?->bank?->code,
             'identificacao' => $bankSlip->provider_identification,
-        ]));
+        ];
+
+        return $this->sendProviderRequest($bankSlip, 'query', fn (): array => $singleAttempt
+            ? $this->client->query($payload, singleAttempt: true) : $this->client->query($payload));
     }
 
     public function validateWebhook(BankAccountConnection $connection, array $payload, string $rawBody): bool
@@ -267,8 +270,8 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
 
         return new BankSlipProviderResult(
             successful: $successful,
-            retryable: ! $successful && IntegraBancosResponse::code($payloadResponse) === '17',
-            httpStatus: 0,
+            retryable: IntegraBancosResponse::uncertain($payloadResponse),
+            httpStatus: IntegraBancosResponse::httpStatus($payloadResponse),
             providerIdentification: $this->responseValue($payloadResponse, [
                 'identificacao',
                 'identification',
@@ -355,14 +358,10 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
      */
     private function updatePayload(BankSlip $bankSlip): array
     {
-        app(IntegraBancosPayloadBuilder::class)->assertOperation($bankSlip->connection, 'update');
-
-        return [
-            'codigo_banco' => (string) $bankSlip->connection?->bank?->code,
-            'identificacao' => $bankSlip->provider_identification,
+        return app(IntegraBancosPayloadBuilder::class)->buildUpdate($bankSlip, [
             'data_vencimento' => data_get($bankSlip->pending_update, 'data_vencimento') ?? $bankSlip->due_date?->toDateString(),
             'valor' => data_get($bankSlip->pending_update, 'valor') ?? number_format((float) $bankSlip->amount, 2, '.', ''),
-        ];
+        ]);
     }
 
     /**
@@ -392,9 +391,10 @@ final class IntegraBancosProvider implements BankSlipProviderInterface
      */
     private function chargePayload(BankSlip $bankSlip): array
     {
-        $payload = app(IntegraBancosPayloadBuilder::class)->build($bankSlip);
-        $bankSlip->update(['request_snapshot' => $payload]);
+        if ($bankSlip->request_snapshot === null || $bankSlip->request_sent_at === null) {
+            throw new \InvalidArgumentException('Reserve o boleto e seu snapshot antes de enviar ao banco.');
+        }
 
-        return $payload;
+        return $bankSlip->request_snapshot;
     }
 }

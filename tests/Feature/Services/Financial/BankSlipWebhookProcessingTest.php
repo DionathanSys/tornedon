@@ -236,6 +236,25 @@ class BankSlipWebhookProcessingTest extends TestCase
         $this->assertDatabaseCount('bank_slip_events', 1);
     }
 
+    public function test_rejection_webhook_preserves_bank_message_and_requires_review(): void
+    {
+        $connection = $this->bankSlip->connection;
+        $payload = [
+            'evento' => 'GERACAO', 'identificacao' => $this->bankSlip->provider_identification,
+            'cnpj_cpf' => $this->company->document_number, 'assinatura' => $this->webhookSignature(),
+            'status' => ['codigo' => 9, 'mensagem' => 'Banco rejeitou o registro.'],
+            'detalhes' => [['codigo' => 400, 'mensagem' => 'Convênio inválido.']],
+        ];
+
+        $event = app(BankSlipWebhookService::class)->ingest($connection, $payload, json_encode($payload));
+
+        $this->assertNotNull($event->fresh()->processed_at);
+        $this->assertSame(BankSlipStatus::NEEDS_REVIEW, $this->bankSlip->fresh()->status);
+        $this->assertStringContainsString('Banco rejeitou o registro.', $this->bankSlip->fresh()->last_error);
+        $this->assertStringContainsString('Convênio inválido.', $this->bankSlip->fresh()->last_error);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 0);
+    }
+
     public function test_webhook_endpoint_returns_http_200_when_signature_is_rejected(): void
     {
         Log::spy();

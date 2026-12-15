@@ -115,6 +115,7 @@ class BankAccountConnectionResource extends Resource
                         ->label('Status')
                         ->options([
                             'active' => 'Ativa',
+                            'suspended' => 'Emissão suspensa (acompanhar boletos)',
                             'inactive' => 'Inativa',
                         ])
                         ->default('active')

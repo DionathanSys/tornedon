@@ -6,6 +6,7 @@ use App\Enum\Financial\BankSlipStatus;
 use App\Models\BankSlip;
 use App\Models\CompanyPreference;
 use App\Models\Invoice;
+use App\Services\Financial\Banking\BankSlipRequestService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -13,6 +14,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 final class ScheduleBankSlipCancellationJob implements ShouldBeUnique, ShouldQueue
 {
@@ -24,8 +26,11 @@ final class ScheduleBankSlipCancellationJob implements ShouldBeUnique, ShouldQue
 
     public int $uniqueFor = 900;
 
-    public function __construct(private readonly int $invoiceId)
+    private ?int $requestedBy = null;
+
+    public function __construct(private readonly int $invoiceId, ?int $requestedBy = null)
     {
+        $this->requestedBy = $requestedBy;
         $this->queue = 'banking';
     }
 
@@ -61,7 +66,9 @@ final class ScheduleBankSlipCancellationJob implements ShouldBeUnique, ShouldQue
             $bankSlip->update([
                 'status' => BankSlipStatus::CANCEL_PENDING->value,
                 'cancel_requested_at' => now(),
+                'operation_kind' => 'cancel', 'operation_status' => 'ready', 'operation_attempt_id' => (string) Str::uuid(), 'provider_operation_id' => null,
             ]);
+            app(BankSlipRequestService::class)->prepare($bankSlip, 'cancel', $this->requestedBy ?? $invoice->canceled_by);
 
             // This job is already dispatched after the invoice transaction commits.
             CancelBankSlipJob::dispatch($bankSlip->id);

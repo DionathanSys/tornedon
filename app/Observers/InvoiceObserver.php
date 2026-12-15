@@ -18,7 +18,7 @@ class InvoiceObserver
             || ($invoice->wasChanged('canceled') && $invoice->canceled === true)
         ) {
             if (CompanyPreference::shouldCancelBankSlipsWhenInvoiceCancelled($invoice->company_id)) {
-                ScheduleBankSlipCancellationJob::dispatch($invoice->id)->afterCommit();
+                ScheduleBankSlipCancellationJob::dispatch($invoice->id, $invoice->canceled_by ?? auth()->id())->afterCommit();
             }
         }
 

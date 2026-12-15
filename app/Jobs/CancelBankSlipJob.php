@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\BankSlip;
 use App\Services\Financial\Banking\BankingEventService;
 use App\Services\Financial\Banking\BankSlipProviderRegistry;
+use App\Services\Financial\Banking\BankSlipRequestService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -55,7 +56,10 @@ final class CancelBankSlipJob implements ShouldBeUnique, ShouldQueue
                 if ($locked->status->value !== 'cancel_pending') {
                     return false;
                 }
-                $locked->update(['operation_status' => 'sending', 'operation_kind' => 'cancel', 'operation_attempt_id' => (string) Str::uuid(), 'provider_operation_id' => null]);
+                $attempt = $locked->operation_kind === 'cancel' ? $locked->operation_attempt_id : null;
+                $locked->update(['operation_status' => 'sending', 'operation_kind' => 'cancel', 'operation_attempt_id' => $attempt ?? (string) Str::uuid(), 'provider_operation_id' => null,
+                    'next_query_at' => null, 'recovery_attempts' => 0, 'recovery_exhausted_at' => null]);
+                app(BankSlipRequestService::class)->markSent($locked);
                 $intent = app(BankingEventService::class)->record($locked, ['response' => [], 'successful' => true, 'response_code' => '4'], 'cancel', 'intent');
                 $intent->update(['status' => 'processed', 'processed_at' => now()]);
 
@@ -74,6 +78,9 @@ final class CancelBankSlipJob implements ShouldBeUnique, ShouldQueue
                     'operation_status' => 'uncertain',
                     'last_error' => 'Não foi possível aplicar o retorno do cancelamento. Consulte o provedor. '.$exception->getMessage(),
                 ]);
+                if ($request = app(BankSlipRequestService::class)->current($charge->fresh())) {
+                    app(BankSlipRequestService::class)->fail($request, 'Não foi possível confirmar o envio do cancelamento ao banco.');
+                }
 
                 throw $exception;
             }

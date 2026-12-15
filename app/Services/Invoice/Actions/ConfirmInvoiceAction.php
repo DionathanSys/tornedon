@@ -117,7 +117,7 @@ class ConfirmInvoiceAction
             $this->invoice->refresh();
 
             if ($autoBankSlipIssuance === true) {
-                ScheduleBankSlipIssuanceJob::dispatch($this->invoice->id)->afterCommit();
+                ScheduleBankSlipIssuanceJob::dispatch($this->invoice->id, $this->confirmedBy)->afterCommit();
             }
 
             if ($autoPixChargeIssuance === true) {

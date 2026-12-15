@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\BankSlip;
 use App\Services\Financial\Banking\BankingEventService;
 use App\Services\Financial\Banking\BankSlipProviderRegistry;
+use App\Services\Financial\Banking\BankSlipRequestService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -56,14 +57,22 @@ final class UpdateBankSlipJob implements ShouldBeUnique, ShouldQueue
                     return false;
                 }
                 $locked->update(['operation_status' => 'sending', 'operation_attempt_id' => $locked->operation_attempt_id ?? (string) Str::uuid()]);
+                app(BankSlipRequestService::class)->markSent($locked);
 
                 return true;
             });
             if (! $reserved) {
                 return;
             }
-            $result = $registry->resolve($charge->connection)->update($charge);
-            app(BankingEventService::class)->observe($charge, $result, 'update', 'request');
+            try {
+                $result = $registry->resolve($charge->connection)->update($charge);
+                app(BankingEventService::class)->observe($charge, $result, 'update', 'request');
+            } catch (\Throwable $exception) {
+                if ($request = app(BankSlipRequestService::class)->current($charge->fresh())) {
+                    app(BankSlipRequestService::class)->fail($request, 'Não foi possível confirmar o envio da alteração ao banco.');
+                }
+                throw $exception;
+            }
             if ($result->retryable) {
                 throw new \RuntimeException($result->message ?: 'Resultado de alteração incerto.');
             }

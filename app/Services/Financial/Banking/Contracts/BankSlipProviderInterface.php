@@ -15,7 +15,7 @@ interface BankSlipProviderInterface
 
     public function cancel(BankSlip $bankSlip): BankSlipProviderResult;
 
-    public function query(BankSlip $bankSlip): BankSlipProviderResult;
+    public function query(BankSlip $bankSlip, bool $singleAttempt = false): BankSlipProviderResult;
 
     public function queryEvent(BankSlip $bankSlip, string $eventId): BankSlipProviderResult;
 

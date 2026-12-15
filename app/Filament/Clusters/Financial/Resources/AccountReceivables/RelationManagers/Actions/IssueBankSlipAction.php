@@ -111,7 +111,7 @@ final class IssueBankSlipAction
                     return;
                 }
 
-                RegisterBankSlipJob::dispatch($bankSlip->id);
+                RegisterBankSlipJob::dispatch($bankSlip->id, Filament::auth()->id());
 
                 Notification::make()
                     ->title('Boleto enfileirado para emissão.')

@@ -43,6 +43,10 @@ class BankSlip extends Model
         'last_synchronized_at',
         'last_error',
         'provider_payload',
+        'next_query_at',
+        'last_query_attempt_at',
+        'recovery_attempts',
+        'recovery_exhausted_at',
     ];
 
     protected $casts = [
@@ -58,6 +62,10 @@ class BankSlip extends Model
         'canceled_at' => 'datetime',
         'last_synchronized_at' => 'datetime',
         'provider_payload' => 'array',
+        'next_query_at' => 'datetime',
+        'last_query_attempt_at' => 'datetime',
+        'recovery_attempts' => 'integer',
+        'recovery_exhausted_at' => 'datetime',
     ];
 
     public function company(): BelongsTo
@@ -78,6 +86,11 @@ class BankSlip extends Model
     public function events(): HasMany
     {
         return $this->hasMany(BankSlipEvent::class);
+    }
+
+    public function requests(): HasMany
+    {
+        return $this->hasMany(BankSlipRequest::class);
     }
 
     public function payments(): HasMany

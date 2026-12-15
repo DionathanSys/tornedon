@@ -68,7 +68,7 @@ class BankAccountConnectionResource extends Resource
                     ->options(fn () => Bank::where('is_active', true)->get()->filter(fn (Bank $bank) => $bank->supportsIntegraBancosCredentials())->pluck('display_name', 'id')),
                 Select::make('financial_account_id')->label('Conta financeira')->required()->searchable()
                     ->options(fn () => FinancialAccount::where('company_id', Filament::getTenant()->id)->where('is_active', true)->pluck('name', 'id')),
-                Select::make('status')->label('Situação')->options(['inactive' => 'Inativo', 'active' => 'Ativo'])->default('inactive')->required()
+                Select::make('status')->label('Situação')->options(['inactive' => 'Inativo', 'active' => 'Ativo', 'suspended' => 'Emissão suspensa (acompanhar boletos)'])->default('inactive')->required()
                     ->helperText('Ative após configurar as credenciais e homologar as operações.'),
             ]),
             Section::make('Parâmetros operacionais')->description('Dados do contrato bancário, como convênio, carteira, conta e chave PIX. Não informe senhas nestes campos.')->schema([
@@ -93,7 +93,7 @@ class BankAccountConnectionResource extends Resource
         Validator::make($data, [
             'integra_bancos_issuer_id' => ['required', Rule::in($issuer ? [$issuer->id] : [])],
             'financial_account_id' => ['required', Rule::exists('financial_accounts', 'id')->where('company_id', $company->id)->where('is_active', true)],
-            'status' => ['required', Rule::in(['active', 'inactive'])],
+            'status' => ['required', Rule::in(['active', 'inactive', 'suspended'])],
         ])->validate();
         $bankId = $record?->bank_id ?? ($data['bank_id'] ?? null);
         $bank = Bank::where('is_active', true)->find($bankId);

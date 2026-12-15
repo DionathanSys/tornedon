@@ -19,7 +19,7 @@ final class BankSlipIssuanceService
         private readonly BankSlipEligibilityService $eligibilityService,
     ) {}
 
-    public function scheduleForInvoice(Invoice $invoice): int
+    public function scheduleForInvoice(Invoice $invoice, ?int $requestedBy = null): int
     {
         $invoice->loadMissing('accountReceivables.installments');
 
@@ -47,7 +47,7 @@ final class BankSlipIssuanceService
                 }
 
                 // This service is called from ScheduleBankSlipIssuanceJob, which already runs after commit.
-                RegisterBankSlipJob::dispatch($bankSlip->id);
+                RegisterBankSlipJob::dispatch($bankSlip->id, $requestedBy ?? $invoice->confirmed_by);
                 $scheduled++;
             }
         }

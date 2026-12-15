@@ -20,7 +20,24 @@ final class IntegraBancosResponse
 
     public static function accepted(array $payload): bool
     {
-        return in_array($payload['sucesso'] ?? $payload['success'] ?? null, [true, 'true', 1, '1'], true);
+        return ! self::uncertain($payload)
+            && self::httpStatus($payload) < 400
+            && in_array($payload['sucesso'] ?? $payload['success'] ?? null, [true, 'true', 1, '1'], true);
+    }
+
+    public static function httpStatus(array $payload): int
+    {
+        return (int) ($payload['_http_status'] ?? 0);
+    }
+
+    /** A failed mutation may already have reached the bank; recover by query, not by resending. */
+    public static function uncertain(array $payload): bool
+    {
+        $httpStatus = self::httpStatus($payload);
+
+        return in_array(self::code($payload), ['15', '17', '18', '99'], true)
+            || in_array($httpStatus, [408, 429], true)
+            || $httpStatus >= 500;
     }
 
     public static function pending(array $payload): bool

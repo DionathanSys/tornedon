@@ -16,13 +16,14 @@ use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 final class BankChargeLifecycleService
 {
     public function cancel(BankSlip|PixCharge $charge, int $companyId, User $user, string $reason): void
     {
-        $this->change($charge, $companyId, $user, $reason, 'cancel_requested', function ($charge): void {
+        $this->change($charge, $companyId, $user, $reason, 'cancel_requested', function ($charge) use ($user): void {
             if ($charge->trashed() || ! in_array($charge->status->value, ['registered', 'expired', 'cancel_pending'], true)
                 || ($charge->status->value === 'cancel_pending' && $charge->operation_status !== 'failed')
                 || in_array($charge->operation_status, ['sending', 'pending', 'uncertain'], true)) {
@@ -40,6 +41,8 @@ final class BankChargeLifecycleService
             }
             $charge->update(['status' => 'cancel_pending', 'cancel_requested_at' => now(), 'operation_kind' => 'cancel', 'operation_status' => 'ready', 'provider_operation_id' => null, 'last_error' => null]);
             if ($charge instanceof BankSlip) {
+                $charge->update(['operation_attempt_id' => (string) Str::uuid()]);
+                app(BankSlipRequestService::class)->prepare($charge, 'cancel', $user->id);
                 CancelBankSlipJob::dispatch($charge->id)->afterCommit();
             } else {
                 CancelPixChargeJob::dispatch($charge->id)->afterCommit();

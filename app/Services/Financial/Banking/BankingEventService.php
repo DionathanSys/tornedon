@@ -9,11 +9,12 @@ use App\Services\Audit\AuditRecorder;
 use App\Services\Financial\Banking\DTO\BankSlipProviderResult;
 use App\Services\Financial\Banking\Providers\IntegraBancosResponse;
 use App\Services\Financial\Pix\DTO\PixProviderResult;
+use App\Support\Financial\Money;
 use Illuminate\Support\Facades\DB;
 
 final class BankingEventService
 {
-    public function observe(BankSlip|PixCharge $charge, BankSlipProviderResult|PixProviderResult $result, string $operation, string $source = 'query'): BankingEvent
+    public function observe(BankSlip|PixCharge $charge, BankSlipProviderResult|PixProviderResult $result, string $operation, string $source = 'query', array $queryContext = []): BankingEvent
     {
         $payload = [
             'response' => $result->payload, 'successful' => $result->successful, 'retryable' => $result->retryable,
@@ -21,7 +22,14 @@ final class BankingEventService
             'charge_status' => $result->statusCode, 'message' => $result->message,
             'status_message' => $result->statusMessage, 'provider_charge_id' => $result->providerChargeId,
             'operation_id' => $result instanceof BankSlipProviderResult ? $result->operationId : null,
+            'http_status' => $result->httpStatus,
+            'documents' => $result instanceof BankSlipProviderResult
+                ? ['pdf_url' => $result->pdfUrl, 'digitable_line' => $result->digitableLine, 'barcode' => $result->barcode]
+                : [],
         ];
+        if ($queryContext !== []) {
+            $payload['query_context'] = $queryContext;
+        }
         $event = $this->record($charge, $payload, $operation, $source);
         $this->process($event);
 
@@ -78,6 +86,17 @@ final class BankingEventService
                 $body = (array) data_get($event->payload, 'response', []);
                 $state = data_get($event->payload, 'charge_status');
                 $code = data_get($event->payload, 'response_code');
+                $context = data_get($event->payload, 'query_context');
+                if ($event->source === 'query' && is_array($context)
+                    && (($context['operation_attempt_id'] ?? null) !== $charge->operation_attempt_id
+                        || ($event->operation === 'event_query' && ($context['provider_operation_id'] ?? null) !== $charge->provider_operation_id))
+                    && ! ($event->operation !== 'event_query' && in_array($state, ['3', '7'], true))) {
+                    // Keep the observation, but an older instruction must not confirm or fail a newer one.
+                    $event->update(['status' => 'processed', 'processed_at' => now(), 'error' => null,
+                        'payload' => [...$event->payload, 'ignored_reason' => 'superseded_operation']]);
+
+                    return;
+                }
                 $before = app(AuditRecorder::class)->snapshot($charge);
                 $documents = $charge instanceof BankSlip
                     ? ['pdf_url' => ['pdf', 'dados.pdf', 'data.pdf'], 'digitable_line' => ['linha_digitavel', 'dados.linha_digitavel'], 'barcode' => ['codigo_barras', 'dados.codigo_barras']]
@@ -98,6 +117,12 @@ final class BankingEventService
                     $updates['provider_charge_id'] = $providerId;
                 }
                 foreach ($documents as $field => $paths) {
+                    $normalized = data_get($event->payload, 'documents.'.$field);
+                    if (is_string($normalized) && $normalized !== '') {
+                        $updates[$field] = $normalized;
+
+                        continue;
+                    }
                     foreach ($paths as $path) {
                         $value = data_get($body, $path);
                         if (is_string($value) && $value !== '') {
@@ -111,23 +136,27 @@ final class BankingEventService
                     $charge->update(['operation_kind' => $event->operation]);
                 }
                 $terminal = in_array($charge->status->value, ['paid', 'payment_returned', 'canceled'], true);
-                if (in_array($event->operation, ['register', 'query', 'GERACAO'], true)
+                if (! data_get($event->payload, 'retryable', false)
+                    && in_array($event->operation, ['register', 'query', 'GERACAO'], true)
                     && app(BankingOperationService::class)->hasRegistrationAuthenticationRejection($charge)) {
                     // A query can return the rejection of the asynchronous bank registration.
                     $charge->update(['status' => 'registration_failed', 'operation_status' => 'failed',
                         'last_error' => $updates['provider_status_message'] ?: $details]);
+                } elseif ($charge instanceof BankSlip && ! data_get($event->payload, 'retryable', false)
+                    && ($state === '9' || in_array($code, ['16', 'LOCAL_VALIDATION'], true))) {
+                    $this->rejectBankSlipOperation($event, $charge, $updates['provider_status_message'] ?: 'Rejeição bancária.');
                 } elseif (! data_get($event->payload, 'successful', false)) {
                     $message = data_get($event->payload, 'message') ?: data_get($body, 'mensagem') ?: 'Operação rejeitada pelo provedor.';
                     if ($details && ! str_contains($message, $details)) {
                         $message .= ' | '.$details;
                     }
-                    if ($code === '4' || ($code === '3' && in_array($event->operation, ['register', 'update', 'cancel'], true))) {
-                        if (! $terminal) {
-                            $charge->update(['status' => $event->operation === 'register' ? 'processing' : $charge->status, 'operation_status' => 'pending', 'last_error' => null]);
-                        }
-                    } elseif (data_get($event->payload, 'retryable', false) && in_array($event->operation, ['register', 'update', 'cancel'], true)) {
+                    if (data_get($event->payload, 'retryable', false) && in_array($event->operation, ['register', 'update', 'cancel'], true)) {
                         if (! $terminal) {
                             $charge->update(['status' => $event->operation === 'register' ? 'uncertain' : $charge->status, 'operation_status' => 'uncertain', 'last_error' => $message]);
+                        }
+                    } elseif ($code === '4' || ($code === '3' && in_array($event->operation, ['register', 'update', 'cancel'], true))) {
+                        if (! $terminal) {
+                            $charge->update(['status' => $event->operation === 'register' ? 'processing' : $charge->status, 'operation_status' => 'pending', 'last_error' => null]);
                         }
                     } else {
                         $charge->update(['last_error' => $message, 'operation_status' => 'failed']);
@@ -166,18 +195,25 @@ final class BankingEventService
                         ]);
                     }
                     if ($charge instanceof BankSlip && $charge->status->value === 'update_pending' && $charge->pending_update && $event->operation === 'query') {
-                        $value = data_get($body, 'dados.valor');
-                        $date = IntegraBancosResponse::date(data_get($body, 'dados.data_vencimento'));
-                        if (is_numeric($value) && (int) round((float) $value * 100) === (int) round((float) $charge->pending_update['valor'] * 100)
-                            && $date?->toDateString() === $charge->pending_update['data_vencimento']) {
-                            $charge->update(['amount' => $value, 'due_date' => $date, 'status' => 'registered', 'pending_update' => null, 'operation_status' => 'confirmed', 'last_error' => null]);
+                        $this->confirmBankSlipUpdate($event, $charge, $body);
+                    }
+                    if ($charge instanceof BankSlip && $charge->status->value === 'update_pending' && $charge->pending_update && $event->operation === 'ALTERACAO') {
+                        $request = app(BankSlipRequestService::class)->current($charge);
+                        $remoteId = data_get($body, 'evento_id');
+                        if ($request?->kind === 'update' && $request->sent_at !== null
+                            && (! $remoteId || ! $request->provider_operation_id || (string) $remoteId === $request->provider_operation_id)) {
+                            // ALTERACAO/status 2 is the bank's conclusive acknowledgement of this instruction.
+                            $this->confirmBankSlipUpdate($event, $charge, ['dados' => $charge->pending_update]);
                         }
                     }
                     $financialReview = $charge->status->value === 'needs_review' && BankingEvent::query()
                         ->where($charge instanceof BankSlip ? 'bank_slip_id' : 'pix_charge_id', $charge->id)
                         ->where('status', 'needs_review')->get(['payload'])
-                        ->contains(fn ($pending) => in_array((string) data_get($pending->payload, 'charge_status'), ['3', '7'], true));
-                    if (! $terminal && ! $financialReview && ! in_array($charge->status->value, ['partially_paid', 'cancel_pending', 'update_pending'], true)) {
+                        ->contains(fn ($pending) => in_array((string) data_get($pending->payload, 'charge_status'), ['3', '7'], true)
+                            || ($charge instanceof BankSlip && $charge->pending_update !== null
+                                && (string) data_get($pending->payload, 'charge_status') === '2'));
+                    if (! $terminal && ! $financialReview && $event->fresh()->status !== 'needs_review'
+                        && ! in_array($charge->status->value, ['partially_paid', 'cancel_pending', 'update_pending'], true)) {
                         $charge->update(['status' => 'registered', 'registered_at' => $charge->registered_at ?? now(), 'operation_status' => 'confirmed', 'last_error' => null]);
                     }
                 } elseif ($state === '5' && $event->source === 'webhook') {
@@ -204,6 +240,10 @@ final class BankingEventService
                 if ($event->fresh()->status === 'pending' || $event->fresh()->status === 'failed') {
                     $event->update(['status' => 'processed', 'processed_at' => now(), 'error' => null]);
                 }
+                if ($charge instanceof BankSlip) {
+                    app(BankSlipRequestService::class)->observe($charge, $event->fresh());
+                    app(BankSlipRecoveryService::class)->clearWhenResolved($charge);
+                }
                 app(AuditRecorder::class)->recordModelEvent(
                     $charge, 'banking.observation_applied', 'Retorno bancário processado', $before,
                     app(AuditRecorder::class)->snapshot($charge->fresh()), null, null, ['banking_event_id' => $event->id, 'source' => $event->source, 'operation' => $event->operation],
@@ -225,6 +265,65 @@ final class BankingEventService
                 'last_error' => $reason,
             ]);
         }
+    }
+
+    private function rejectBankSlipOperation(BankingEvent $event, BankSlip $charge, string $message): void
+    {
+        // A late rejection must never undo or conceal a real receipt/cancellation.
+        if (in_array($charge->status->value, ['paid', 'partially_paid', 'payment_returned', 'canceled'], true)
+            || $charge->paid_at !== null || $charge->payments()->exists()) {
+            $this->review($event, null, $message);
+            $charge->update(['last_error' => $message]);
+
+            return;
+        }
+
+        $registration = in_array($event->operation, ['register', 'GERACAO'], true)
+            || ($event->operation === 'query' && $charge->operation_kind === 'register');
+        if ($registration && $charge->registered_at === null && blank($charge->provider_charge_id)
+            && blank($charge->pdf_url) && blank($charge->digitable_line) && blank($charge->barcode)
+            && in_array($charge->status->value, ['pending_registration', 'processing', 'uncertain', 'registration_failed'], true)) {
+            $charge->update(['status' => 'registration_failed', 'operation_status' => 'failed', 'last_error' => $message]);
+
+            return;
+        }
+
+        // Only the response to the current instruction proves that it was refused.
+        // Uncorrelated webhook rejections require a fresh observation of the title.
+        if ($event->source === 'request'
+            && (($event->operation === 'update' && $charge->status->value === 'update_pending')
+                || ($event->operation === 'cancel' && $charge->status->value === 'cancel_pending'))) {
+            $charge->update(['status' => 'registered', 'operation_status' => 'failed', 'last_error' => $message]);
+
+            return;
+        }
+
+        $this->review($event, $charge, $message);
+        $charge->update(['operation_status' => 'failed']);
+    }
+
+    private function confirmBankSlipUpdate(BankingEvent $event, BankSlip $charge, array $body): void
+    {
+        $proposal = $charge->pending_update;
+        $value = data_get($body, 'dados.valor') ?? data_get($body, 'data.valor');
+        $date = IntegraBancosResponse::date(data_get($body, 'dados.data_vencimento') ?? data_get($body, 'data.data_vencimento'));
+        if ((isset($proposal['valor']) && (! is_numeric($value) || Money::cents($value) !== Money::cents($proposal['valor'])))
+            || (isset($proposal['data_vencimento']) && $date?->toDateString() !== $proposal['data_vencimento'])) {
+            return;
+        }
+        if (! isset($proposal['valor']) && is_numeric($value) && Money::cents($value) !== Money::stored($charge)) {
+            $this->review($event, $charge, 'O banco informou valor diferente durante uma alteração somente de vencimento.');
+
+            return;
+        }
+        $changes = ['status' => 'registered', 'pending_update' => null, 'operation_status' => 'confirmed', 'last_error' => null];
+        if (isset($proposal['valor'])) {
+            $changes['amount'] = $value;
+        }
+        if (isset($proposal['data_vencimento'])) {
+            $changes['due_date'] = $date;
+        }
+        $charge->update($changes);
     }
 
     private function canonical(array $payload): array

@@ -6,6 +6,7 @@ use App\Models\BankSlip;
 use App\Services\Financial\Banking\BankingEventService;
 use App\Services\Financial\Banking\BankingOperationService;
 use App\Services\Financial\Banking\BankSlipProviderRegistry;
+use App\Services\Financial\Banking\BankSlipRequestService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -24,8 +25,11 @@ final class RegisterBankSlipJob implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 900;
 
-    public function __construct(private readonly int $bankSlipId)
+    private ?int $requestedBy = null;
+
+    public function __construct(private readonly int $bankSlipId, ?int $requestedBy = null)
     {
+        $this->requestedBy = $requestedBy;
         $this->queue = 'banking';
     }
 
@@ -47,11 +51,18 @@ final class RegisterBankSlipJob implements ShouldBeUnique, ShouldQueue
                 return;
             }
             $operations = app(BankingOperationService::class);
-            if (! $operations->beginRegistration($charge)) {
+            if (! $operations->beginRegistration($charge, $this->requestedBy)) {
                 return;
             }
-            $result = $registry->resolve($charge->connection)->register($charge->fresh());
-            app(BankingEventService::class)->observe($charge, $result, 'register', 'request');
+            try {
+                $result = $registry->resolve($charge->connection)->register($charge->fresh());
+                app(BankingEventService::class)->observe($charge, $result, 'register', 'request');
+            } catch (\Throwable $exception) {
+                if ($request = app(BankSlipRequestService::class)->current($charge->fresh())) {
+                    app(BankSlipRequestService::class)->fail($request, 'Não foi possível concluir o envio do boleto. O resultado bancário não foi confirmado.');
+                }
+                throw $exception;
+            }
             if ($result->retryable) {
                 throw new \RuntimeException($result->message ?: 'Resultado de emissão incerto; consulte pela action antes de reenviar.');
             }

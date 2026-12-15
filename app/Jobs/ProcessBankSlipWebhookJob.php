@@ -74,7 +74,8 @@ final class ProcessBankSlipWebhookJob implements ShouldBeUnique, ShouldQueue
         $service = app(BankingEventService::class);
         $previousStatus = $event->bankSlip->status->value;
         $observation = $service->record($event->bankSlip, [
-            'response' => [...$event->payload, 'valor' => $event->amount, 'status' => ['codigo' => $event->provider_status_code]],
+            'response' => [...$event->payload, 'valor' => $event->amount,
+                'status' => [...(array) ($event->payload['status'] ?? []), 'codigo' => $event->provider_status_code]],
             'successful' => $event->provider_status_code !== '9', 'charge_status' => $event->provider_status_code,
             'legacy_event_id' => $event->id,
         ], (string) ($event->event_type ?: 'ATUALIZACAO'), 'webhook');

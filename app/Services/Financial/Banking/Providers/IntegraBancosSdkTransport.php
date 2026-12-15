@@ -8,7 +8,7 @@ use IntegraBancos\SdkPHP\Pix;
 
 final class IntegraBancosSdkTransport
 {
-    public function call(BankAccountConnection $connection, string $class, string $method, array $payload): array
+    public function call(BankAccountConnection $connection, string $class, string $method, array $payload, bool $retryAuthentication = true): array
     {
         $class = match ($class) {
             Boleto::class => IntegraBancosBoleto::class,
@@ -29,7 +29,7 @@ final class IntegraBancosSdkTransport
                 'is_production' => in_array($connection->environment, ['production', 'prod'], true),
             ]);
             $result = json_decode(json_encode($client->{$method}($payload), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
-            if ((IntegraBancosResponse::code($result) !== '23' && ($result['_http_status'] ?? null) !== 401) || $attempt === 1) {
+            if (! $retryAuthentication || (IntegraBancosResponse::code($result) !== '23' && ($result['_http_status'] ?? null) !== 401) || $attempt === 1) {
                 return $result;
             }
             // Only an explicit unauthenticated response permits one immediate retry.

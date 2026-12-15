@@ -22,8 +22,11 @@ final class ScheduleBankSlipIssuanceJob implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 600;
 
-    public function __construct(private readonly int $invoiceId)
+    private ?int $requestedBy = null;
+
+    public function __construct(private readonly int $invoiceId, ?int $requestedBy = null)
     {
+        $this->requestedBy = $requestedBy;
         $this->queue = 'banking';
     }
 
@@ -44,7 +47,7 @@ final class ScheduleBankSlipIssuanceJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $scheduled = $service->scheduleForInvoice($invoice);
+        $scheduled = $service->scheduleForInvoice($invoice, $this->requestedBy);
 
         Log::info('ScheduleBankSlipIssuanceJob: emissao de boletos programada', [
             'invoice_id' => $invoice->id,

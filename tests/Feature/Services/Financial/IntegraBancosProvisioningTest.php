@@ -192,6 +192,8 @@ class IntegraBancosProvisioningTest extends TestCase
         $this->assertNull($connection->credentials);
         Livewire::test(ListBankAccountConnections::class)->callAction(TestAction::make('edit')->table($connection), data: ['status' => 'active'])->assertHasNoActionErrors();
         $this->assertSame('active', $connection->fresh()->status);
+        Livewire::test(ListBankAccountConnections::class)->callAction(TestAction::make('edit')->table($connection), data: ['status' => 'suspended'])->assertHasNoActionErrors();
+        $this->assertSame('suspended', $connection->fresh()->status);
         Livewire::test(ListBankAccountConnections::class)->callAction(TestAction::make('create')->table(), data: $data)->assertHasActionErrors(['bank_id']);
         $this->assertSame(1, BankAccountConnection::count());
     }

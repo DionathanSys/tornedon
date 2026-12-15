@@ -322,6 +322,259 @@ class BankingOperationsTest extends TestCase
         $this->assertDatabaseCount('cash_movements', 0);
     }
 
+    public function test_boleto_registration_uses_balance_and_due_date_at_reservation(): void
+    {
+        $service = app(AccountReceivableService::class);
+        $this->assertNotNull($service->registerInstallmentPayment($this->slip->installment, 20, '2026-10-01', [
+            'financial_account_id' => $this->slip->financial_account_id,
+        ]), $service->getMessageUser());
+        $this->assertNotNull($service->updateInstallment($this->slip->installment, ['due_date' => '2026-10-10']));
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('generate')->once()->with(Mockery::on(fn (array $payload): bool => $payload['pagamento']['valor'] === '80.00' && $payload['pagamento']['data_vencimento'] === '2026-10-10'
+        ))->andReturn(['sucesso' => true, 'codigo' => 4, '_http_status' => 200]);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new RegisterBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $charge = $this->slip->fresh();
+        $this->assertSame(80.0, (float) $charge->amount);
+        $this->assertSame('2026-10-10', $charge->due_date->toDateString());
+        $this->assertSame('80.00', $charge->request_snapshot['pagamento']['valor']);
+        $this->assertNotNull($charge->request_sent_at);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+    }
+
+    public function test_boleto_payload_is_frozen_before_external_io(): void
+    {
+        $operations = app(BankingOperationService::class);
+        $this->assertTrue($operations->beginRegistration($this->slip));
+        $snapshot = $this->slip->fresh()->request_snapshot;
+        $this->assertNotNull($snapshot);
+
+        // Simulate a change between committing the reservation and calling the provider.
+        $this->slip->installment->accountReceivable->customer->update(['name' => 'Nome alterado após reserva']);
+        $this->connection->update(['settings' => ['cobranca' => ['pagamento' => ['descricao' => 'Nova configuração']]]]);
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('generate')->once()->with($snapshot)->andReturn(['sucesso' => true, 'codigo' => 4]);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        app(BankSlipProviderRegistry::class)->resolve($this->connection)->register($this->slip->fresh());
+
+        $this->assertSame($snapshot, $this->slip->fresh()->request_snapshot);
+        $this->assertFalse($operations->beginRegistration($this->slip));
+    }
+
+    public function test_boleto_paid_before_execution_is_not_sent(): void
+    {
+        $service = app(AccountReceivableService::class);
+        $this->assertNotNull($service->registerInstallmentPayment($this->slip->installment, 100, '2026-10-01', [
+            'financial_account_id' => $this->slip->financial_account_id,
+        ]), $service->getMessageUser());
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldNotReceive('generate');
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new RegisterBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $this->assertSame('needs_review', $this->slip->fresh()->status->value);
+        $this->assertNull($this->slip->fresh()->request_sent_at);
+        $this->assertNull($this->slip->fresh()->request_snapshot);
+    }
+
+    public function test_boleto_validation_failure_is_recorded_before_reserving_a_send(): void
+    {
+        $this->slip->installment->accountReceivable->customer->update(['document_number' => '']);
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldNotReceive('generate');
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new RegisterBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $charge = $this->slip->fresh();
+        $this->assertSame('registration_failed', $charge->status->value);
+        $this->assertSame('LOCAL_VALIDATION', $charge->provider_response_code);
+        $this->assertNull($charge->request_sent_at);
+        $this->assertNull($charge->request_snapshot);
+        $this->assertArrayHasKey('pagador.cpf', BankingEvent::where('bank_slip_id', $charge->id)->sole()->payload['errors']);
+    }
+
+    public function test_legacy_reserved_boleto_without_snapshot_cannot_be_sent_again(): void
+    {
+        $this->slip->update(['status' => 'registration_failed', 'request_sent_at' => now(), 'request_snapshot' => null]);
+
+        $this->assertFalse(app(BankingOperationService::class)->beginRegistration($this->slip));
+        $this->assertSame('uncertain', $this->slip->fresh()->status->value);
+        $this->assertNull($this->slip->fresh()->request_snapshot);
+    }
+
+    public function test_missing_legacy_snapshot_is_not_proof_of_a_safe_manual_retry(): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'registration_failed', 'request_sent_at' => now(), 'request_snapshot' => null]);
+        try {
+            app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user,
+                'Tentativa antiga sem snapshot não comprova falha local.');
+            $this->fail('Ausência de snapshot não comprova ausência no banco.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('charge', $exception->errors());
+        }
+        $this->assertNotNull($this->slip->fresh()->request_sent_at);
+        Queue::assertNotPushed(RegisterBankSlipJob::class);
+    }
+
+    public function test_boleto_preflight_rejects_changed_method_or_company(): void
+    {
+        $this->slip->installment->update(['payment_method' => 'pix']);
+        $this->assertFalse(app(BankingOperationService::class)->beginRegistration($this->slip));
+        $this->assertNull($this->slip->fresh()->request_sent_at);
+
+        $this->slip->update(['status' => 'pending_registration']);
+        $this->slip->installment->update(['payment_method' => 'boleto', 'company_id' => Company::factory()->create()->id]);
+        $this->assertFalse(app(BankingOperationService::class)->beginRegistration($this->slip));
+        $this->assertSame('needs_review', $this->slip->fresh()->status->value);
+        $this->assertNull($this->slip->fresh()->request_sent_at);
+    }
+
+    public static function uncertainBoletoResponses(): array
+    {
+        return [
+            'invalid bank json' => [['sucesso' => false, 'codigo' => 15, '_http_status' => 200]],
+            'bank timeout' => [['sucesso' => false, 'codigo' => 17, '_http_status' => 408]],
+            'unreadable bank error' => [['sucesso' => false, 'codigo' => 18, '_http_status' => 200]],
+            'uncatalogued error' => [['sucesso' => false, 'codigo' => 99, '_http_status' => 200]],
+            'rate limited' => [['sucesso' => false, '_http_status' => 429]],
+            'contradictory server error' => [['sucesso' => true, 'codigo' => 10, '_http_status' => 503]],
+            'pending envelope on server failure' => [['sucesso' => false, 'codigo' => 4, '_http_status' => 503]],
+        ];
+    }
+
+    #[DataProvider('uncertainBoletoResponses')]
+    public function test_uncertain_boleto_responses_do_not_allow_a_second_send(array $response): void
+    {
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('generate')->once()->andReturn($response);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+        $job = new RegisterBankSlipJob($this->slip->id);
+
+        try {
+            $job->handle(app(BankSlipProviderRegistry::class));
+            $this->fail('Resultado incerto deve ser recuperado por consulta.');
+        } catch (\RuntimeException) {
+            $this->assertSame('uncertain', $this->slip->fresh()->status->value);
+            $this->assertSame('uncertain', $this->slip->fresh()->operation_status);
+        }
+        $job->handle(app(BankSlipProviderRegistry::class));
+        $event = BankingEvent::where('bank_slip_id', $this->slip->id)->where('source', 'request')->sole();
+        $this->assertSame($response['_http_status'], $event->payload['http_status']);
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_boleto_query_persists_normalized_documents_from_supported_aliases(): void
+    {
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('query')->once()->andReturn([
+            'sucesso' => true, 'codigo' => 10, '_http_status' => 200,
+            'data' => ['status' => ['codigo' => 2], 'pdf_url' => 'https://bank.test/boleto.pdf',
+                'linhaDigitavel' => '123456789', 'barcode' => '987654321'],
+        ]);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new QueryBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $charge = $this->slip->fresh();
+        $this->assertSame('registered', $charge->status->value);
+        $this->assertSame('https://bank.test/boleto.pdf', $charge->getRawOriginal('pdf_url'));
+        $this->assertSame('123456789', $charge->digitable_line);
+        $this->assertSame('987654321', $charge->barcode);
+    }
+
+    public function test_bank_rejection_over_http_200_is_not_a_successful_registration(): void
+    {
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('generate')->once()->andReturn([
+            'sucesso' => false, 'codigo' => 16, '_http_status' => 200,
+            'detalhes' => [['codigo' => 400, 'mensagem' => 'Data de vencimento incorreta.']],
+        ]);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new RegisterBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $this->assertSame('registration_failed', $this->slip->fresh()->status->value);
+        $this->assertStringContainsString('Data de vencimento incorreta', $this->slip->fresh()->last_error);
+        $event = BankingEvent::where('bank_slip_id', $this->slip->id)->where('source', 'request')->sole();
+        $this->assertSame(200, $event->payload['http_status']);
+        $this->assertFalse($event->payload['successful']);
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_generation_rejection_of_registered_boleto_requires_review_instead_of_staying_payable(): void
+    {
+        $this->slip->update(['status' => 'registered', 'registered_at' => now()]);
+        $event = $this->observe(['status' => ['codigo' => 9], 'detalhes' => [
+            ['codigo' => 400, 'mensagem' => 'Registro rejeitado pelo banco.'],
+        ]], 'GERACAO', 'webhook');
+
+        $this->assertSame('needs_review', $event->status);
+        $this->assertSame('needs_review', $this->slip->fresh()->status->value);
+        $this->assertSame('failed', $this->slip->fresh()->operation_status);
+    }
+
+    public function test_rejected_update_preserves_confirmed_data_and_allows_a_corrected_instruction(): void
+    {
+        Queue::fake();
+        $this->slip->update(['status' => 'registered']);
+        $service = app(AccountReceivableService::class);
+        $this->assertNotNull($service->updateInstallment($this->slip->installment, ['due_date' => '2026-10-05']));
+        $operations = app(BankingOperationService::class);
+        $operations->requestUpdate($this->slip, $this->company->id, $this->user, 'Ajuste do vencimento solicitado pelo cliente.');
+        $event = $this->observe(['sucesso' => false, 'codigo' => 16,
+            'detalhes' => [['codigo' => 400, 'mensagem' => 'Alteração recusada.']],
+        ], 'update', 'request');
+
+        $charge = $this->slip->fresh();
+        $this->assertSame('processed', $event->status);
+        $this->assertSame('registered', $charge->status->value);
+        $this->assertSame('failed', $charge->operation_status);
+        $this->assertSame('2026-10-01', $charge->due_date->toDateString());
+        $this->assertSame('2026-10-05', $charge->pending_update['data_vencimento']);
+        app(UniqueLock::class)->release(new UpdateBankSlipJob($charge->id));
+        $operations->requestUpdate($charge, $this->company->id, $this->user, 'Nova instrução após correção do vencimento.');
+        $this->assertSame('ready', $charge->fresh()->operation_status);
+        Queue::assertPushed(UpdateBankSlipJob::class, 2);
+    }
+
+    public function test_rejected_cancellation_keeps_boleto_registered_without_settling_the_debt(): void
+    {
+        $this->slip->update(['status' => 'cancel_pending', 'operation_kind' => 'cancel', 'operation_status' => 'ready']);
+        $client = Mockery::mock(IntegraBancosClientInterface::class);
+        $client->shouldReceive('cancel')->once()->andReturn(['sucesso' => false, 'codigo' => 16, '_http_status' => 200,
+            'detalhes' => [['codigo' => 400, 'mensagem' => 'Cancelamento não permitido.']],
+        ]);
+        app()->instance(IntegraBancosClientInterface::class, $client);
+
+        (new CancelBankSlipJob($this->slip->id))->handle(app(BankSlipProviderRegistry::class));
+
+        $this->assertSame('registered', $this->slip->fresh()->status->value);
+        $this->assertSame('failed', $this->slip->fresh()->operation_status);
+        $this->assertNull($this->slip->fresh()->canceled_at);
+        $this->assertSame(100.0, $this->slip->installment->fresh()->balance_amount);
+        $this->assertDatabaseCount('cash_movements', 0);
+    }
+
+    public function test_late_rejection_does_not_regress_a_paid_boleto(): void
+    {
+        $this->observe($this->paid());
+        $event = $this->observe(['status' => ['codigo' => 9], 'detalhes' => [
+            ['codigo' => 400, 'mensagem' => 'Rejeição antiga.'],
+        ]], 'GERACAO', 'webhook');
+
+        $this->assertSame('needs_review', $event->status);
+        $this->assertSame('paid', $this->slip->fresh()->status->value);
+        $this->assertSame(0.0, $this->slip->installment->fresh()->balance_amount);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        $this->assertDatabaseCount('cash_movements', 1);
+    }
+
     public function test_timeout_does_not_resend_and_can_be_recovered_by_query(): void
     {
         Queue::fake();
@@ -672,7 +925,7 @@ class BankingOperationsTest extends TestCase
         $this->assertDatabaseCount('cash_movements', 1);
     }
 
-    public function test_resend_requires_two_spaced_not_found_queries_and_preserves_identification(): void
+    public function test_negative_queries_do_not_authorize_resending_an_uncertain_boleto(): void
     {
         Queue::fake();
         $this->slip->update(['status' => 'uncertain', 'request_sent_at' => now()->subMinutes(10), 'request_snapshot' => ['identificacao' => 'PHASE2-001', 'pagamento' => ['valor' => '100.00']]]);
@@ -687,11 +940,16 @@ class BankingOperationsTest extends TestCase
         $this->travel(2)->minutes();
         $this->observe($body);
         $this->assertSame(2, $event->fresh()->deliveries);
-        app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user, 'Ausência confirmada em consultas espaçadas após o timeout.');
-        $this->assertSame('pending_registration', $this->slip->fresh()->status->value);
+        try {
+            app(BankingOperationService::class)->retryRegistration($this->slip, $this->company->id, $this->user, 'Consultas espaçadas após o timeout não provam ausência.');
+            $this->fail('Consultas negativas não são garantia de idempotência bancária.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('charge', $exception->errors());
+        }
+        $this->assertSame('uncertain', $this->slip->fresh()->status->value);
         $this->assertSame('PHASE2-001', $this->slip->fresh()->provider_identification);
         $this->assertSame('PHASE2-001', $this->slip->fresh()->request_snapshot['identificacao']);
-        Queue::assertPushed(RegisterBankSlipJob::class);
+        Queue::assertNotPushed(RegisterBankSlipJob::class);
         $this->travelBack();
     }
 
@@ -1051,7 +1309,9 @@ class BankingOperationsTest extends TestCase
                     ->callTableAction('retry_registration', $record, ['reason' => 'Nova tentativa após cobrança não encontrada.'])
                     ->assertNotified(Notification::make()
                         ->title($notificationTitle)
-                        ->body('Reenvio exige falha de validação anterior ao processamento ou ausência confirmada em duas consultas espaçadas, após cinco minutos.')
+                        ->body($charge instanceof BankSlip
+                            ? 'Reenvio de boleto exige falha comprovada anterior ao registro. Consultas negativas e tempo decorrido não autorizam nova emissão; consulte o provedor e revise a cobrança.'
+                            : 'Reenvio exige falha de validação anterior ao processamento ou ausência confirmada em duas consultas espaçadas, após cinco minutos.')
                         ->danger()->persistent())
                     ->assertSet('mountedActions.0.name', 'retry_registration');
             }

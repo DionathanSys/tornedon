@@ -9,6 +9,7 @@ use App\Filament\Clusters\Financial\Resources\BankSlips\Pages\ListBankSlips;
 use App\Jobs\QueryBankSlipJob;
 use App\Models\BankSlip;
 use App\Services\Financial\Banking\BankingOperationService;
+use App\Services\Financial\Banking\Providers\IntegraBancosPayloadBuilder;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -102,6 +103,10 @@ class BankSlipResource extends Resource
                 TextColumn::make('connection.bank.name')
                     ->label('Banco')
                     ->placeholder('-'),
+                TextColumn::make('recovery_exhausted_at')->label('Acompanhamento necessário')
+                    ->dateTime('d/m/Y H:i')->color('warning')->placeholder('-')
+                    ->tooltip('A consulta automática única já foi utilizada. Acompanhe o webhook ou consulte manualmente.')
+                    ->toggleable(),
                 TextColumn::make('digitable_line')
                     ->label('Linha digitável')
                     ->copyable()
@@ -132,10 +137,21 @@ class BankSlipResource extends Resource
             ->recordActions(ActionGroup::make([
                 ...BankChargeLifecycleActions::make(),
                 Action::make('synchronize_installment')->label('Sincronizar alterações da parcela')->icon(Heroicon::ArrowPath)
-                    ->visible(fn (BankSlip $record) => ! $record->trashed() && $record->status === BankSlipStatus::REGISTERED)
+                    ->visible(fn (BankSlip $record) => ! $record->trashed() && $record->status === BankSlipStatus::REGISTERED
+                        && $record->connection?->status === 'active'
+                        && app(IntegraBancosPayloadBuilder::class)->supportsUpdate($record->connection))
                     ->schema([Textarea::make('reason')->label('Justificativa')->required()->minLength(10)->maxLength(2000)])
-                    ->action(fn (BankSlip $record, array $data) => app(BankingOperationService::class)
-                        ->requestUpdate($record, Filament::getTenant()->id, Filament::auth()->user(), $data['reason'])),
+                    ->action(function (BankSlip $record, array $data): void {
+                        try {
+                            app(BankingOperationService::class)->requestUpdate($record, Filament::getTenant()->id, Filament::auth()->user(), $data['reason']);
+                        } catch (ValidationException $exception) {
+                            Notification::make()->title('Não foi possível alterar o boleto.')
+                                ->body(collect($exception->errors())->flatten()->unique()->implode("\n"))
+                                ->danger()->persistent()->send();
+
+                            throw new Halt;
+                        }
+                    }),
                 Action::make('open_pdf')
                     ->label('Abrir PDF')
                     ->icon(Heroicon::DocumentArrowDown)
@@ -173,6 +189,10 @@ class BankSlipResource extends Resource
                             'provider_status_code' => $record->provider_status_code,
                             'provider_status_message' => $record->provider_status_message,
                             'last_synchronized_at' => $record->last_synchronized_at?->toIso8601String(),
+                            'last_query_attempt_at' => $record->last_query_attempt_at?->toIso8601String(),
+                            'next_query_at' => $record->next_query_at?->toIso8601String(),
+                            'recovery_attempts' => $record->recovery_attempts,
+                            'recovery_exhausted_at' => $record->recovery_exhausted_at?->toIso8601String(),
                             'last_error' => $record->last_error,
                             'provider_payload' => $record->provider_payload,
                         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';

@@ -5,6 +5,7 @@ namespace App\Filament\Clusters\Financial\Actions;
 use App\Models\BankSlip;
 use App\Models\PixCharge;
 use App\Services\Financial\Banking\BankChargeLifecycleService;
+use App\Services\Financial\Banking\Providers\IntegraBancosPayloadBuilder;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Textarea;
@@ -21,7 +22,9 @@ final class BankChargeLifecycleActions
         return [
             self::action('cancel_charge', 'Cancelar no provedor', Heroicon::XCircle)
                 ->visible(fn (BankSlip|PixCharge $record): bool => ! $record->trashed()
-                    && in_array($record->status->value, ['registered', 'expired', 'cancel_pending'], true))
+                    && in_array($record->status->value, ['registered', 'expired', 'cancel_pending'], true)
+                    && (! $record instanceof BankSlip || ($record->connection?->status === 'active'
+                        && app(IntegraBancosPayloadBuilder::class)->supportsOperation($record->connection, 'cancel'))))
                 ->modalDescription('Solicita o cancelamento no provedor. O registro continuará no sistema; acompanhe a confirmação pela consulta ou webhook.')
                 ->action(function (BankSlip|PixCharge $record, array $data): void {
                     Gate::authorize('update', $record);

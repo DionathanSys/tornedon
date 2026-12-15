@@ -24,9 +24,9 @@ final class IntegraBancosSdkClient implements IntegraBancosClientInterface
         return $this->call('cancelarBoleto', $payload);
     }
 
-    public function query(array $payload): array
+    public function query(array $payload, bool $singleAttempt = false): array
     {
-        return $this->call('consultarBoleto', $payload);
+        return app(IntegraBancosSdkTransport::class)->call($this->connection, Boleto::class, 'consultarBoleto', $payload, retryAuthentication: ! $singleAttempt);
     }
 
     public function queryEvent(array $payload): array

@@ -6,6 +6,7 @@ use App\Models\BankAccountConnection;
 use App\Models\BankSlip;
 use App\Models\CompanyPartner;
 use App\Models\PixCharge;
+use App\Support\Financial\Money;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -159,6 +160,55 @@ final class IntegraBancosPayloadBuilder
         if (! ($this->profile($connection)[$operation] ?? false)) {
             throw ValidationException::withMessages(['operation' => ['Operação não disponível no contrato deste banco.']]);
         }
+    }
+
+    public function supportsUpdate(BankAccountConnection $connection): bool
+    {
+        try {
+            $profile = $this->profile($connection);
+
+            return ($profile['update'] ?? false) && ! empty($profile['update_fields']);
+        } catch (ValidationException) {
+            return false;
+        }
+    }
+
+    public function supportsOperation(BankAccountConnection $connection, string $operation): bool
+    {
+        try {
+            $this->assertOperation($connection, $operation);
+
+            return true;
+        } catch (ValidationException) {
+            return false;
+        }
+    }
+
+    /** Validate the entire proposal before selecting fields; never silently ignore a changed value. */
+    public function buildUpdate(BankSlip $charge, array $proposal): array
+    {
+        $this->assertOperation($charge->connection, 'update');
+        $fields = $this->profile($charge->connection)['update_fields'] ?? [];
+        if ($fields === []) {
+            throw ValidationException::withMessages(['operation' => ['Campos de alteração não homologados para este banco.']]);
+        }
+        if (! in_array('valor', $fields, true) && array_key_exists('valor', $proposal)
+            && Money::cents($proposal['valor'], true) !== Money::stored($charge)) {
+            throw ValidationException::withMessages(['valor' => ['Este banco permite alterar somente o vencimento. Para mudar o valor, confirme o cancelamento e emita um novo boleto, quando suportado.']]);
+        }
+        $rules = [];
+        foreach ($fields as $field) {
+            $rules[$field] = $field === 'valor'
+                ? ['required', 'numeric', 'gt:0', 'decimal:0,2']
+                : ['required', 'date_format:Y-m-d'];
+        }
+        $data = Validator::make($proposal, $rules)->validate();
+        if (isset($data['valor'])) {
+            $data['valor'] = Money::decimal(Money::cents($data['valor'], true));
+        }
+
+        return ['codigo_banco' => (string) $charge->connection->bank->code,
+            'identificacao' => $charge->provider_identification, ...$data];
     }
 
     private function profile(BankAccountConnection $connection): array

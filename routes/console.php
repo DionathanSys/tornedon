@@ -13,6 +13,9 @@ Artisan::command('inspire', function () {
 
 Schedule::command('emails:alert-failures')->everyFiveMinutes();
 
+Schedule::command('bank-slips:recover')->everyMinute()
+    ->withoutOverlapping(5)->description('Recupera boletos pendentes por consulta ao provedor');
+
 Schedule::call(function (): void {
     InvoiceOperation::where('type', OperationType::REVERSE_BILLING->value)
         ->whereIn('status', ['requested', 'running', 'awaiting_external'])
