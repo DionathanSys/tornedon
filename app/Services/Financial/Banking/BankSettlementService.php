@@ -9,6 +9,8 @@ use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Financial\Banking\Providers\IntegraBancosResponse;
 use App\Support\Financial\BankReceiptMatcher;
 use App\Support\Financial\InstallmentPaymentGuard;
+use App\Support\Financial\Money;
+use Illuminate\Validation\ValidationException;
 
 final class BankSettlementService
 {
@@ -36,38 +38,61 @@ final class BankSettlementService
         $isWebhook = $event->source === 'webhook';
         $amount = $isWebhook ? ($body['valor'] ?? null) : (IntegraBancosResponse::paidAmount($body)
             ?? data_get($body, 'dados.valor') ?? data_get($body, 'data.valor') ?? $body['valor'] ?? null);
-        $dateValue = $isWebhook ? ($body['data_hora'] ?? null) : IntegraBancosResponse::paymentDate($body);
-        $date = IntegraBancosResponse::date($dateValue);
-        if (! is_numeric($amount) || (float) $amount <= 0 || ! $date) {
-            $events->review($event, $charge, 'Pagamento informado sem valor ou data bancária válida; não foi presumida a data de processamento.');
+        $event->update(['payload' => [...$event->payload,
+            'amount_semantics' => 'cumulative', 'bank_payment_policy' => 'single_payment_per_charge',
+        ]]);
+        try {
+            $amountCents = is_numeric($amount) ? Money::cents($amount, true) : 0;
+        } catch (ValidationException) {
+            $amountCents = 0;
+        }
+        if ($amountCents <= 0) {
+            $events->review($event, $charge, 'Pagamento informado sem total bancário positivo e válido.');
 
             return;
         }
-        $amount = round((float) $amount, 2);
-        $event->update(['payload' => [
-            ...$event->payload,
-            'financial_date_source' => $isWebhook ? 'provider_event_time' : 'provider_payment_date',
-            'financial_date_value' => $date->toIso8601String(),
-        ]]);
+        $amount = $amountCents / 100;
         if ($installment->status->value === 'cancelled' || $installment->accountReceivable->status->value === 'cancelled'
             || in_array($charge->status->value, ['canceled', 'payment_returned'], true)) {
             $events->review($event, $charge, 'Pagamento recebido após cancelamento/devolução; exige tratamento explícito.');
 
             return;
         }
-        $linked = $installment->payments()->where('company_id', $charge->company_id)->where($field, $charge->id)->get();
-        $represented = $linked->whereNotNull('bank_confirmed_at')->sum(fn ($payment) => (float) $payment->amount - (float) $payment->returned_amount);
-        if (! $isWebhook && $represented > 0) {
-            if ((int) round($represented * 100) === (int) round($amount * 100) && $this->fullyCovered($charge)) {
-                $charge->update(['status' => 'paid', 'paid_at' => $date, 'operation_status' => 'confirmed', 'last_error' => null]);
+        $confirmed = $installment->payments()->where('company_id', $charge->company_id)
+            ->where($field, $charge->id)->whereNotNull('bank_confirmed_at')->get();
+        if ($confirmed->isNotEmpty()) {
+            $hasReturn = $confirmed->contains(fn ($payment) => Money::stored($payment, 'returned_amount') > 0);
+            if (! $hasReturn && Money::sum($confirmed, 'amount') === $amountCents && $this->fullyCovered($charge)) {
+                // Same bank total, even with another event ID/source/time: never create another receipt.
+                $charge->update(['status' => 'paid', 'paid_at' => $charge->paid_at ?? $confirmed->sortBy('payment_date')->last()->payment_date,
+                    'operation_status' => 'confirmed', 'last_error' => null]);
             } else {
-                $events->review($event, $charge, 'Consulta não distingue pagamentos incrementais do total da cobrança. Não foi inferida uma nova baixa.');
+                $events->review($event, $charge, 'A cobrança possui recebimento bancário confirmado. Total diferente, devolução ou composição pendente exige revisão; não foi criada uma baixa incremental.');
             }
 
             return;
         }
+        $dateValue = $isWebhook ? ($body['data_hora'] ?? null) : IntegraBancosResponse::paymentDate($body);
+        $date = IntegraBancosResponse::date($dateValue);
+        if (! $date) {
+            $events->review($event, $charge, 'Pagamento informado sem valor ou data bancária válida; não foi presumida a data de processamento.');
+
+            return;
+        }
+        $event->update(['payload' => [
+            ...$event->payload,
+            'financial_date_source' => $isWebhook ? 'provider_event_time' : 'provider_payment_date',
+            'financial_date_value' => $date->toIso8601String(),
+        ]]);
         $existing = BankReceiptMatcher::dueDatePayment($installment, $field, $charge->id, $amount, $accountId);
         if ($existing) {
+            $principal = Money::stored($existing) - Money::stored($existing, 'interest_amount')
+                - Money::stored($existing, 'fine_amount') + Money::stored($existing, 'discount_amount');
+            if ($principal !== Money::stored($charge)) {
+                $events->review($event, $charge, 'A baixa automática corresponde ao valor recebido, mas sua composição diverge da cobrança.');
+
+                return;
+            }
             $existing->update(array_filter([
                 'bank_confirmed_at' => now(), 'banking_event_id' => $event->id,
                 'bank_slip_event_id' => data_get($event->payload, 'legacy_event_id'),
@@ -76,38 +101,14 @@ final class BankSettlementService
 
             return;
         }
-        $mode = data_get($charge->connection->settings, 'webhook_amount_mode', 'unknown');
-        $mode = in_array($mode, ['incremental', 'cumulative'], true) ? $mode : 'unknown';
-        if ($isWebhook) {
-            $event->update(['payload' => [...$event->payload, 'amount_semantics' => $mode]]);
-            $adjusted = filled(data_get($charge->request_snapshot, 'pagamento.mora')) || filled(data_get($charge->request_snapshot, 'pagamento.multa')) || filled(data_get($charge->request_snapshot, 'pagamento.desconto'));
-            if (($mode === 'unknown' && ((int) round($amount * 100) !== (int) round((float) $charge->amount * 100) || $represented > 0))
-                || ($adjusted && (int) round($amount * 100) !== (int) round((float) $charge->amount * 100))) {
-                $events->review($event, $charge, 'Pagamento parcial/adicional ou com encargos sem semântica/composição homologada. Revise o retorno antes de baixar.');
+        if ($amountCents !== Money::stored($charge)) {
+            $events->review($event, $charge, 'O total pago no banco difere do valor da cobrança. Confirme juros, multa, desconto ou outras diferenças; não foi presumido pagamento incremental.');
 
-                return;
-            }
-            if ($mode === 'cumulative') {
-                $difference = (int) round($amount * 100) - (int) round($represented * 100);
-                if ($difference === 0) {
-                    $fullyCovered = $this->fullyCovered($charge);
-                    $charge->update(['status' => $fullyCovered ? 'paid' : 'partially_paid',
-                        'paid_at' => $fullyCovered ? ($charge->paid_at ?? $date) : null,
-                        'operation_status' => 'confirmed', 'last_error' => null]);
-
-                    return;
-                }
-                if ($difference < 0) {
-                    $events->review($event, $charge, 'Total acumulado inferior ao já representado. Verifique evento atrasado ou devolução.');
-
-                    return;
-                }
-                $amount = $difference / 100;
-            }
+            return;
         }
         if (! $isWebhook && (filled(data_get($charge->request_snapshot, 'pagamento.mora'))
             || filled(data_get($charge->request_snapshot, 'pagamento.multa')) || filled(data_get($charge->request_snapshot, 'pagamento.desconto')))) {
-            $events->review($event, $charge, 'Consulta contém valor nominal e a cobrança possui encargos/desconto; confirme a composição recebida.');
+            $events->review($event, $charge, 'A cobrança possui encargos/desconto sem composição bancária homologada; confirme a composição do total pago.');
 
             return;
         }

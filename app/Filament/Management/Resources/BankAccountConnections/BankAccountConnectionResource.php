@@ -177,12 +177,8 @@ class BankAccountConnectionResource extends Resource
                         ->password()->autocomplete('new-password')->revealable()->dehydrated(fn (mixed $state): bool => filled($state)),
                 ]),
             Section::make('Contrato do banco')
-                ->description('Configuração por modalidade, conforme o schema IntegraBancos. Não informe senhas aqui. Identificação, valor e pagador são preenchidos pelo sistema.')
+                ->description('Configuração por modalidade, conforme o schema IntegraBancos. Cada cobrança possui um recebimento bancário único e acumulado; baixas parciais da parcela são internas. Não informe senhas aqui. Identificação, valor e pagador são preenchidos pelo sistema.')
                 ->schema([
-                    Select::make('settings.webhook_amount_mode')->label('Semântica do valor no webhook')
-                        ->options(['unknown' => 'Não homologada — revisar parciais', 'incremental' => 'Valor de cada recebimento', 'cumulative' => 'Total acumulado recebido'])
-                        ->default('unknown')->required()
-                        ->helperText('Configure incremental/acumulado somente após validar retornos reais desta conexão com o provedor.'),
                     Textarea::make('settings.cobranca')->label('Boleto: conta, pagamento e beneficiario (JSON)')
                         ->rows(8)->formatStateUsing(fn ($state) => json_encode($state ?: new \stdClass, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE))
                         ->rules(['nullable', 'json'])->dehydrateStateUsing(fn ($state) => json_decode($state ?: '{}', true)),

@@ -647,10 +647,12 @@ class BankingOperationsTest extends TestCase
         $this->assertSame('needs_review', $this->slip->fresh()->status->value);
     }
 
-    public function test_nominal_query_with_interest_is_reviewed_then_resolved_with_composition(): void
+    public function test_bank_total_with_interest_is_reviewed_then_resolved_with_composition(): void
     {
         $this->slip->update(['request_snapshot' => ['pagamento' => ['mora' => ['valor' => '10.00']]]]);
-        $event = $this->observe($this->paid());
+        $body = $this->paid();
+        $body['dados']['valor_pago'] = 110;
+        $event = $this->observe($body);
         $this->assertSame('needs_review', $event->status);
         app(BankingResolutionService::class)->confirmPayment($event, $this->company->id, $this->user, [
             'amount' => 110, 'interest_amount' => 10, 'payment_date' => '2026-10-01',
@@ -984,35 +986,103 @@ class BankingOperationsTest extends TestCase
         $this->assertSame(['first-token', 'second-token'], BankingFakeSdk::$tokens);
     }
 
-    public function test_partial_webhook_requires_homologated_amount_semantics(): void
+    public function test_bank_total_different_from_charge_requires_composition_review(): void
     {
         $event = $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 40, 'data_hora' => '2026-10-01 12:00:00'], 'ATUALIZACAO', 'webhook');
         $this->assertSame('needs_review', $event->status);
         $this->assertDatabaseCount('account_receivable_installment_payments', 0);
-        $this->assertSame('unknown', data_get($event->payload, 'amount_semantics'));
+        $this->assertSame('cumulative', data_get($event->payload, 'amount_semantics'));
     }
 
-    public function test_cumulative_webhooks_apply_only_the_delta_and_ignore_same_total(): void
+    public function test_changed_total_does_not_top_up_a_legacy_partial_bank_receipt(): void
     {
         $this->connection->update(['settings' => ['webhook_amount_mode' => 'cumulative']]);
-        $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 40, 'data_hora' => '2026-10-01 12:00:00'], 'ATUALIZACAO', 'webhook');
-        $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 40, 'data_hora' => '2026-10-01 12:01:00'], 'ATUALIZACAO', 'webhook');
+        $payment = app(AccountReceivableService::class)->registerInstallmentPayment($this->slip->installment, 40, '2026-10-01', [
+            'bank_slip_id' => $this->slip->id, 'financial_account_id' => $this->slip->financial_account_id,
+        ]);
+        $payment->update(['bank_confirmed_at' => now()]);
+        $this->slip->update(['status' => 'partially_paid']);
+        $event = $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 100, 'data_hora' => '2026-10-02 12:00:00'], 'ATUALIZACAO', 'webhook');
         $this->assertDatabaseCount('account_receivable_installment_payments', 1);
-        $this->assertSame('partially_paid', $this->slip->fresh()->status->value);
-        $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 100, 'data_hora' => '2026-10-02 12:00:00'], 'ATUALIZACAO', 'webhook');
-        $this->assertSame([40.0, 60.0], $this->slip->installment->payments()->orderBy('id')->get()->pluck('amount')->all());
-        $this->assertSame('paid', $this->slip->fresh()->status->value);
+        $this->assertSame(60.0, $this->slip->installment->fresh()->balance_amount);
+        $this->assertSame('needs_review', $event->status);
+        $this->assertDatabaseCount('cash_movements', 1);
+        foreach ([60 => 'amount', 100 => 'payment_id'] as $amount => $field) {
+            try {
+                app(BankingResolutionService::class)->confirmPayment($event, $this->company->id, $this->user, [
+                    'amount' => $amount, 'payment_date' => '2026-10-02',
+                    'reason' => 'Não transformar total acumulado em uma segunda baixa bancária.',
+                ]);
+                $this->fail('Recebimento bancário já confirmado deve impedir nova baixa incremental.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey($field, $exception->errors());
+            }
+        }
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
     }
 
-    public function test_settling_the_installment_does_not_claim_an_underpaid_charge_is_paid(): void
+    public function test_manual_partial_receipt_does_not_reduce_the_total_reported_for_the_charge(): void
     {
         $this->connection->update(['settings' => ['webhook_amount_mode' => 'incremental']]);
         $manual = app(AccountReceivableService::class)->registerInstallmentPayment($this->slip->installment, 40, '2026-10-01', ['financial_account_id' => $this->slip->financial_account_id]);
         $this->assertNotNull($manual);
         $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 60, 'data_hora' => '2026-10-01 12:00:00'], 'ATUALIZACAO', 'webhook');
-        $this->assertSame(0.0, $this->slip->installment->fresh()->balance_amount);
-        $this->assertSame('partially_paid', $this->slip->fresh()->status->value);
+        $this->assertSame(60.0, $this->slip->installment->fresh()->balance_amount);
+        $this->assertSame('needs_review', $this->slip->fresh()->status->value);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
         $this->assertNull($this->slip->fresh()->paid_at);
+    }
+
+    public function test_bank_charge_for_remaining_balance_preserves_internal_incremental_payments(): void
+    {
+        $service = app(AccountReceivableService::class);
+        $this->assertNotNull($service->registerInstallmentPayment($this->slip->installment, 40, '2026-10-01', [
+            'financial_account_id' => $this->slip->financial_account_id,
+        ]));
+        $this->slip->update(['amount' => 60]);
+        $body = ['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 60, 'data_hora' => '2026-10-02 12:00:00'];
+        $this->observe($body, 'ATUALIZACAO', 'webhook');
+        $this->observe([...$body, 'evento_id' => 'other-delivery'], 'ATUALIZACAO', 'webhook');
+        $this->assertSame(0.0, $this->slip->installment->fresh()->balance_amount);
+        $this->assertSame('paid', $this->slip->fresh()->status->value);
+        $this->assertSame([40.0, 60.0], $this->slip->installment->payments()->orderBy('id')->get()->pluck('amount')->all());
+        $this->assertSame(1, $this->slip->payments()->whereNotNull('bank_confirmed_at')->count());
+    }
+
+    #[DataProvider('incorrectReceiptTypes')]
+    public function test_webhook_and_query_repeat_one_bank_total_without_changing_date_or_cash(bool $pix): void
+    {
+        $charge = $pix ? $this->pix() : $this->slip;
+        $this->connection->update(['settings' => ['webhook_amount_mode' => 'incremental']]);
+        $this->observe($this->paid(), charge: $charge);
+        $payment = $charge->installment->payments()->sole();
+        $paidAt = $charge->fresh()->paid_at->toDateTimeString();
+        $webhook = ['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 100,
+            'data_hora' => '2026-10-03 16:00:00', 'evento_id' => 'another-delivery'];
+        $event = $this->observe($webhook, 'ATUALIZACAO', 'webhook', $charge);
+        $body = $this->paid();
+        $body['dados']['data_pagamento'] = '04/10/2026';
+        $this->observe($body, charge: $charge);
+        $this->assertSame('processed', $event->fresh()->status);
+        $this->assertSame('cumulative', $event->payload['amount_semantics']);
+        $this->assertSame($paidAt, $charge->fresh()->paid_at->toDateTimeString());
+        $this->assertSame('2026-10-01', $payment->fresh()->payment_date->toDateString());
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        $this->assertDatabaseCount('cash_movements', 1);
+    }
+
+    public function test_discount_resolution_uses_the_whole_bank_total_and_repeated_total_is_idempotent(): void
+    {
+        $body = ['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 90, 'data_hora' => '2026-10-01 12:00:00'];
+        $event = $this->observe($body, 'ATUALIZACAO', 'webhook');
+        app(BankingResolutionService::class)->confirmPayment($event, $this->company->id, $this->user, [
+            'amount' => 90, 'discount_amount' => 10, 'payment_date' => '2026-10-01',
+            'reason' => 'Desconto confirmado na composição do recebimento bancário.',
+        ]);
+        $this->observe([...$body, 'evento_id' => 'new-delivery'], 'ATUALIZACAO', 'webhook');
+        $this->assertSame('paid', $this->slip->fresh()->status->value);
+        $this->assertSame(90.0, (float) $this->slip->payments()->sole()->amount);
+        $this->assertDatabaseCount('cash_movements', 1);
     }
 
     public function test_expired_refresh_token_can_use_one_password_grant_fallback(): void
@@ -1045,7 +1115,9 @@ class BankingOperationsTest extends TestCase
         $original = $this->observe($this->paid());
         $payment = $this->slip->installment->payments()->sole();
         $duplicate = $this->observe(['sucesso' => true, 'status' => ['codigo' => 3], 'valor' => 100], 'ATUALIZACAO', 'webhook');
-        $this->assertSame('needs_review', $duplicate->status);
+        $this->assertSame('processed', $duplicate->status);
+        // Older deployments can still contain a review opened before total-based deduplication.
+        $duplicate->update(['status' => 'needs_review', 'error' => 'Pendência legada de duplicidade.']);
         app(BankingResolutionService::class)->confirmPayment($duplicate, $this->company->id, $this->user, [
             'payment_id' => $payment->id, 'amount' => 100, 'payment_date' => '2026-10-01',
             'reason' => 'Extrato confirma que consulta e webhook representam o mesmo pagamento.',

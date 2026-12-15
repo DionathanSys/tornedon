@@ -170,29 +170,30 @@ class BankSlipWebhookProcessingTest extends TestCase
         ]);
     }
 
-    public function test_registers_incremental_payment_events_and_marks_slip_paid(): void
+    public function test_repeated_full_bank_payment_events_create_one_receipt(): void
     {
-        $firstEvent = $this->createPaymentEvent('event-1', 400);
+        $firstEvent = $this->createPaymentEvent('event-1', 1000);
 
         (new ProcessBankSlipWebhookJob($firstEvent->id))->handle(app(AccountReceivableService::class));
 
         $this->assertDatabaseHas('account_receivable_installment_payments', [
             'bank_slip_id' => $this->bankSlip->id,
             'bank_slip_event_id' => $firstEvent->id,
-            'amount' => 40000,
+            'amount' => 100000,
         ]);
-        $this->assertSame(600.0, $this->bankSlip->installment()->first()->fresh()->balance_amount);
-        $this->assertSame(BankSlipStatus::PARTIALLY_PAID, $this->bankSlip->fresh()->status);
+        $this->assertSame(0.0, $this->bankSlip->installment()->first()->fresh()->balance_amount);
+        $this->assertSame(BankSlipStatus::PAID, $this->bankSlip->fresh()->status);
 
         (new ProcessBankSlipWebhookJob($firstEvent->id))->handle(app(AccountReceivableService::class));
 
         $this->assertDatabaseCount('account_receivable_installment_payments', 1);
 
-        $secondEvent = $this->createPaymentEvent('event-2', 600);
+        $secondEvent = $this->createPaymentEvent('event-2', 1000);
 
         (new ProcessBankSlipWebhookJob($secondEvent->id))->handle(app(AccountReceivableService::class));
 
-        $this->assertDatabaseCount('account_receivable_installment_payments', 2);
+        $this->assertDatabaseCount('account_receivable_installment_payments', 1);
+        $this->assertDatabaseCount('cash_movements', 1);
         $this->assertSame(0.0, $this->bankSlip->installment()->first()->fresh()->balance_amount);
         $this->assertSame(BankSlipStatus::PAID, $this->bankSlip->fresh()->status);
         $this->assertNotNull($firstEvent->fresh()->processed_at);

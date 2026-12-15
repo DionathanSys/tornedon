@@ -4,6 +4,8 @@ Plano de referência: [entrega completa](boleto-integrabancos-entrega-completa.m
 
 **Política vigente de consulta automática:** uma chamada do título por solicitação de emissão, alteração ou cancelamento, somente após quatro horas do envio sem conclusão. O incremento 3 abaixo substitui os intervalos progressivos e o teto de oito consultas descritos historicamente no incremento 2.
 
+**Regra financeira confirmada:** o valor informado pelo banco é o total efetivamente pago, acumulado, de uma cobrança paga uma única vez. Pagamentos incrementais pertencem ao controle interno da parcela. O incremento 4 abaixo substitui as premissas anteriores de semântica desconhecida/configurável ou aplicação automática de diferenças acumuladas.
+
 ## Incremento 1 — consistência da emissão e interpretação de retornos
 
 Data: 14/12/2026.
@@ -235,3 +237,34 @@ Resultado: **531 testes aprovados, 3 ignorados, 4.096 assertions**. Os ignorados
 Os cenários incluem resposta conclusiva antes do prazo, processamento intermediário, espera na fila, consulta única sem retry de autenticação, falha/interrupção, webhook tardio, deduplicação, autoria diferente do usuário do worker, revogação de acesso e migração de consultas legadas já consumidas.
 
 Pint aplicado aos arquivos PHP envolvidos. A suíte completa do projeto continua com a pendência histórica registrada acima; a execução ampliada desta entrega cobre os conjuntos relacionados.
+
+## Incremento 4 — recebimento bancário único e total acumulado
+
+Regra confirmada pelo usuário em 15/12/2026: a cobrança é paga uma única vez no banco, e o valor retornado representa o total registrado como pago. A parcela interna pode continuar recebendo baixas incrementais por seus próprios fluxos.
+
+### Implementado
+
+- O domínio de liquidação compartilhado por boleto/Pix trata os retornos como totais acumulados, sem opção de interpretar cada webhook como dinheiro adicional.
+- Mesmo total já confirmado por outra consulta, webhook ou identificador de evento não cria pagamento nem movimento de caixa novo e não altera a data do recebimento original.
+- Total diferente após confirmação gera revisão. Não é calculada uma diferença a receber, mesmo que a parcela ainda possua saldo disponível.
+- A primeira confirmação com valor diferente da cobrança exige composição/revisão; não são presumidos desconto, juros, multa ou pagamentos parciais bancários.
+- Pagamentos internos anteriores não são subtraídos do valor retornado pelo banco. Exemplo: parcela de R$ 100, baixa interna de R$ 40 e boleto emitido para o saldo de R$ 60 podem ser encerrados com um único recebimento bancário de R$ 60.
+- A resolução manual valida o total informado pelo banco, sem transformá-lo em delta, e impede criar um segundo recebimento bancário ativo para a mesma cobrança. É possível vincular uma baixa existente ou usar a correção explícita do recebimento anterior.
+- Cobranças históricas com várias baixas confirmadas podem ser reconhecidas pelo total já representado, sem reaplicar efeitos financeiros ou modificar seu histórico.
+- Configurações antigas `webhook_amount_mode` deixam de controlar o processamento. A seleção incremental/acumulado foi removida das telas Admin/Management; valores históricos armazenados não são utilizados para autorizar incrementos.
+
+### Pontos ainda a confirmar nos testes bancários
+
+- Campos e composição de juros, multa, desconto, abatimento e tarifas. Até sua confirmação, divergências seguem o fluxo de revisão/resolução assistida.
+- Datas e fusos: o código existente utiliza `data_pagamento` nas consultas e `data_hora` nos webhooks. É necessário confirmar se o último é o instante do pagamento/liquidação ou apenas da atualização. Não foi inferida data de crédito.
+- Protocolo de liquidação, se exposto, é útil para rastreio e conciliação. Com a regra de um pagamento por cobrança, a deduplicação do recebimento usa a cobrança vinculada à empresa/conexão e o total já confirmado; não depende de inventar um protocolo bancário. Identidade da entrega de webhook continua sendo uma questão separada do recebimento econômico.
+
+### Verificações
+
+```bash
+php artisan test tests/Feature/Services/Financial/BankingOperationsTest.php tests/Feature/Services/Financial/BankSlipWebhookProcessingTest.php tests/Feature/Services/Financial/PixChargeProcessingTest.php tests/Feature/Services/Financial/IntegraBancosProvisioningTest.php tests/Feature/Services/Financial/BankSlipRecoveryTest.php
+```
+
+Resultado: **214 testes aprovados, 1.445 assertions**. A cobertura inclui reentrega com configuração incremental legada, webhook e consulta para o mesmo pagamento, preservação de data e caixa, não aplicação de delta sobre baixa bancária legada, baixas internas parciais e resolução de desconto seguida de reentrega.
+
+Pint aplicado aos seis arquivos PHP envolvidos. Não há migration nova nem mudança na política de consulta única após quatro horas neste incremento.

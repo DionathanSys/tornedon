@@ -71,16 +71,13 @@ class BankAccountConnectionResource extends Resource
                 Select::make('status')->label('Situação')->options(['inactive' => 'Inativo', 'active' => 'Ativo', 'suspended' => 'Emissão suspensa (acompanhar boletos)'])->default('inactive')->required()
                     ->helperText('Ative após configurar as credenciais e homologar as operações.'),
             ]),
-            Section::make('Parâmetros operacionais')->description('Dados do contrato bancário, como convênio, carteira, conta e chave PIX. Não informe senhas nestes campos.')->schema([
+            Section::make('Parâmetros operacionais')->description('Dados do contrato bancário, como convênio, carteira, conta e chave PIX. Cada cobrança possui um recebimento bancário único, informado como total acumulado. Não informe senhas nestes campos.')->schema([
                 Textarea::make('settings.cobranca')->label('Boleto (JSON)')->rows(6)
                     ->formatStateUsing(fn ($state) => json_encode($state ?: new \stdClass, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE))
                     ->rules(['nullable', 'json'])->dehydrateStateUsing(fn ($state) => json_decode($state ?: '{}', true)),
                 Textarea::make('settings.pix')->label('PIX (JSON)')->rows(4)
                     ->formatStateUsing(fn ($state) => json_encode($state ?: new \stdClass, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE))
                     ->rules(['nullable', 'json'])->dehydrateStateUsing(fn ($state) => json_decode($state ?: '{}', true)),
-                Select::make('settings.webhook_amount_mode')->label('Valores recebidos no webhook')->options([
-                    'unknown' => 'Não homologado — revisar parciais', 'incremental' => 'Valor de cada recebimento', 'cumulative' => 'Total acumulado recebido',
-                ])->default('unknown')->required(),
             ]),
         ]);
     }
@@ -100,7 +97,7 @@ class BankAccountConnectionResource extends Resource
         Validator::make(['bank_id' => $bankId], ['bank_id' => ['required', Rule::in($bank?->supportsIntegraBancosCredentials() ? [$bank->id] : []),
             Rule::unique('bank_account_connections')->where('company_id', $company->id)->where('environment', $issuer->integration->environment)->ignore($record?->id),
         ]])->validate();
-        $settings = [...(array) $record?->settings, ...Arr::only($data['settings'] ?? [], ['cobranca', 'pix', 'webhook_amount_mode'])];
+        $settings = [...(array) $record?->settings, ...Arr::only($data['settings'] ?? [], ['cobranca', 'pix'])];
 
         return [
             'company_id' => $company->id, 'bank_id' => $bankId, 'financial_account_id' => $data['financial_account_id'],

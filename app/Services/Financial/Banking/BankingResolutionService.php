@@ -12,9 +12,11 @@ use App\Models\User;
 use App\Services\Access\UserAccessService;
 use App\Services\AccountReceivable\AccountReceivableService;
 use App\Services\Audit\AuditRecorder;
+use App\Services\Financial\Banking\Providers\IntegraBancosResponse;
 use App\Services\Financial\CashMovementService;
 use App\Support\Financial\GroupedFinancialEffect;
 use App\Support\Financial\InstallmentPaymentGuard;
+use App\Support\Financial\Money;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -129,15 +131,16 @@ final class BankingResolutionService
             $before = app(AuditRecorder::class)->snapshot($event);
             $field = $charge instanceof BankSlip ? 'bank_slip_id' : 'pix_charge_id';
             $account = $charge->financial_account_id ?? $charge->connection->financial_account_id;
-            $reported = data_get($event->payload, 'response.valor');
-            if ($event->source === 'webhook' && is_numeric($reported) && data_get($charge->connection->settings, 'webhook_amount_mode') === 'cumulative') {
-                $represented = $installment->payments()->where($field, $charge->id)->whereNotNull('bank_confirmed_at')->get()
-                    ->sum(fn ($payment) => (float) $payment->amount - (float) $payment->returned_amount);
-                $reported = round((float) $reported - $represented, 2);
+            $body = (array) data_get($event->payload, 'response', []);
+            $reported = $event->source === 'webhook' ? ($body['valor'] ?? null)
+                : (IntegraBancosResponse::paidAmount($body) ?? data_get($body, 'dados.valor') ?? data_get($body, 'data.valor') ?? $body['valor'] ?? null);
+            if (is_numeric($reported) && Money::cents($reported, true) !== Money::cents($validated['amount'], true)) {
+                throw ValidationException::withMessages(['amount' => ['O valor deve corresponder ao total pago informado pelo banco, sem subtrair baixas anteriores.']]);
             }
-            if ($event->source === 'webhook' && is_numeric($reported)
-                && (int) round((float) $reported * 100) !== (int) round((float) $validated['amount'] * 100)) {
-                throw ValidationException::withMessages(['amount' => ['O valor deve corresponder ao recebimento informado no webhook.']]);
+            $confirmed = $installment->payments()->where('company_id', $charge->company_id)->where($field, $charge->id)
+                ->whereNotNull('bank_confirmed_at')->whereColumn('returned_amount', '<', 'amount')->lockForUpdate()->get();
+            if ($confirmed->isNotEmpty() && (empty($validated['payment_id']) || ! $confirmed->contains('id', (int) $validated['payment_id']))) {
+                throw ValidationException::withMessages(['payment_id' => ['A cobrança já possui recebimento bancário confirmado. Vincule a baixa existente ou corrija o recebimento anterior; não crie uma baixa incremental.']]);
             }
             $service = app(AccountReceivableService::class);
             if (! empty($validated['payment_id'])) {
