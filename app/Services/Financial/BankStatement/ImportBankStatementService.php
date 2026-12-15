@@ -72,22 +72,6 @@ class ImportBankStatementService
             $reference = $header->reference();
             $fileHash = hash('sha256', $contents);
 
-            $existingImport = BankStatementImport::query()
-                ->where('company_id', $account->company_id)
-                ->where('financial_account_id', $account->id)
-                ->where('source', 'ofx')
-                ->where('reference', $reference)
-                ->first();
-
-            if ($existingImport?->runs()
-                ->where('file_hash', $fileHash)
-                ->where('status', 'completed')
-                ->exists()) {
-                throw ValidationException::withMessages([
-                    'file' => ['Este arquivo OFX já foi processado para esta conta e período.'],
-                ]);
-            }
-
             $statementTransactions = $transactions
                 ->map(fn ($transaction): array => [
                     'transaction' => $transaction,
@@ -116,6 +100,10 @@ class ImportBankStatementService
                 $reference,
                 $userId
             ) {
+                // Serialize imports for the account, including different overlapping periods.
+                FinancialAccount::query()->where('company_id', $account->company_id)
+                    ->whereKey($account->id)->lockForUpdate()->firstOrFail();
+
                 $audit = app(AuditRecorder::class);
                 $import = BankStatementImport::query()
                     ->where('company_id', $account->company_id)
@@ -124,6 +112,12 @@ class ImportBankStatementService
                     ->where('reference', $reference)
                     ->lockForUpdate()
                     ->first();
+
+                if ($import?->runs()->where('file_hash', $fileHash)->where('status', 'completed')->exists()) {
+                    throw ValidationException::withMessages([
+                        'file' => ['Este arquivo OFX já foi processado para esta conta e período.'],
+                    ]);
+                }
 
                 if (! $import) {
                     $import = new BankStatementImport([
@@ -154,14 +148,26 @@ class ImportBankStatementService
                     'started_at' => now(),
                     'created_by' => $userId,
                 ]);
-                $existingLines = $import->lines()
+                $existingLines = BankStatementLine::query()
+                    ->where('company_id', $account->company_id)
+                    ->where('financial_account_id', $account->id)
+                    ->whereHas('import', fn ($query) => $query->where('source', 'ofx'))
+                    ->where(function ($query) use ($import, $statementTransactions) {
+                        $query->where('bank_statement_import_id', $import->id)
+                            ->orWhereIn('transaction_key', $statementTransactions->pluck('transaction_key'))
+                            ->orWhereIn('external_id', $statementTransactions->pluck('transaction.externalId')->filter());
+                    })
                     ->lockForUpdate()
                     ->get();
-                $linesByTransactionKey = $existingLines
+                // Prefer a financially linked original if older imports already contain duplicates.
+                $identityLines = $existingLines->sortBy(fn (BankStatementLine $line): int => $line->hasFinancialEffect() ? 0 : 1);
+                $linesByTransactionKey = $identityLines
                     ->filter(fn (BankStatementLine $line): bool => filled($line->transaction_key))
+                    ->unique('transaction_key')
                     ->keyBy('transaction_key');
-                $linesByExternalId = $existingLines
+                $linesByExternalId = $identityLines
                     ->filter(fn (BankStatementLine $line): bool => filled($line->external_id))
+                    ->unique(fn (BankStatementLine $line) => $this->transactionKeyFactory->externalIdKey($line->external_id))
                     ->mapWithKeys(fn (BankStatementLine $line): array => [
                         $this->transactionKeyFactory->externalIdKey($line->external_id) => $line,
                     ]);
@@ -250,9 +256,11 @@ class ImportBankStatementService
                     $summary['updated']++;
                 }
 
-                foreach ($existingLines->whereNotIn('id', $seenLineIds) as $line) {
+                foreach ($existingLines->where('bank_statement_import_id', $import->id)->whereNotIn('id', $seenLineIds) as $line) {
                     $summary['missing_from_file']++;
                 }
+
+                $run->lines()->sync($seenLineIds);
 
                 foreach ($linesToSuggest as $line) {
                     $this->suggestService->suggestForLine($line);

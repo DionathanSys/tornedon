@@ -275,6 +275,84 @@ class BankStatementImportAndReconciliationTest extends TestCase
         $this->assertDatabaseCount('bank_statement_import_runs', 2);
     }
 
+    #[DataProvider('overlappingStatementIdentities')]
+    public function test_overlapping_periods_preserve_reconciled_lines_and_only_create_new_transactions(bool $withFitid): void
+    {
+        $transactions = [];
+        foreach ([75, 90] as $index => $amount) {
+            $transactions[] = [
+                'type' => 'CREDIT', 'date' => '20261204', 'amount' => (string) $amount,
+                'fitid' => $withFitid ? 'OVERLAP-'.$index : '', 'memo' => 'Recebimento '.$index,
+            ];
+        }
+        $original = str_replace(
+            ['20260401000000', '20260430000000'],
+            ['20261201000000', '20261204120000'],
+            $this->buildOfx('237', $transactions),
+        );
+        $import = $this->importService->importFromString($this->company->id, $this->financialAccount->id, $original, 'parcial.ofx', $this->user->id);
+        $this->assertNotNull($import, $this->importService->getMessageUser());
+        $links = [];
+        foreach ($import->lines as $line) {
+            $movement = $this->createCashMovement(CashMovementDirection::INFLOW, (float) $line->amount, [
+                'transaction_date' => '2026-12-04', 'description' => $line->description,
+            ]);
+            $this->assertNotNull($this->resolveService->reconcileWithCashMovement($line, $movement->id, $this->user->id));
+            $links[$line->id] = $movement->id;
+        }
+
+        $transactions[] = ['type' => 'CREDIT', 'date' => '20261204', 'amount' => '110', 'fitid' => 'AFTERNOON', 'memo' => 'Recebimento da tarde'];
+        $complete = str_replace(
+            ['20260401000000', '20260430000000'],
+            ['20261204000000', '20261204235959'],
+            $this->buildOfx('237', $transactions),
+        );
+        $second = $this->importService->importFromString($this->company->id, $this->financialAccount->id, $complete, 'dia-completo.ofx', $this->user->id);
+        $this->assertNotNull($second, $this->importService->getMessageUser());
+        $this->assertNotSame($import->id, $second->id);
+        $this->assertDatabaseCount('bank_statement_lines', 3);
+        $this->assertDatabaseCount('cash_movements', 2);
+        foreach ($links as $lineId => $movementId) {
+            $line = BankStatementLine::findOrFail($lineId);
+            $this->assertSame('reconciled', $line->reconciliation_status->value);
+            $this->assertSame($movementId, $line->cash_movement_id);
+            $this->assertSame($import->id, $line->bank_statement_import_id);
+        }
+        $this->assertSame(1, BankStatementLine::where('reconciliation_status', 'pending')->count());
+        $run = $second->runs()->sole();
+        $this->assertSame(2, $run->summary['preserved']);
+        $this->assertSame(1, $run->summary['created']);
+        $this->assertSame(0, $run->summary['missing_from_file']);
+        $this->assertCount(3, $run->lines);
+        $this->assertCount(2, $import->runs()->sole()->lines);
+
+        // Another financial account must have its own transactions even with identical FITIDs.
+        $otherAccount = FinancialAccount::create([
+            'company_id' => $this->company->id, 'name' => 'Outra conta',
+            'type' => FinancialAccountType::BANK->value, 'opening_balance' => 0, 'is_active' => true,
+            'created_by' => $this->user->id, 'updated_by' => $this->user->id,
+        ]);
+        $otherImport = $this->importService->importFromString($this->company->id, $otherAccount->id, $complete, 'outra-conta.ofx', $this->user->id);
+        $this->assertNotNull($otherImport, $this->importService->getMessageUser());
+        $this->assertCount(3, $otherImport->lines);
+        $this->assertDatabaseCount('bank_statement_lines', 6);
+
+        $changed = str_replace('<TRNAMT>75', '<TRNAMT>76', $complete);
+        if ($withFitid) {
+            $updated = $this->importService->importFromString($this->company->id, $this->financialAccount->id, $changed, 'corrigido.ofx', $this->user->id);
+            $this->assertNotNull($updated, $this->importService->getMessageUser());
+            $line = BankStatementLine::findOrFail(array_key_first($links));
+            $this->assertSame('needs_review', $line->reconciliation_status->value);
+            $this->assertSame($links[$line->id], $line->cash_movement_id);
+            $this->assertDatabaseCount('bank_statement_lines', 6);
+        }
+    }
+
+    public static function overlappingStatementIdentities(): array
+    {
+        return ['FITID' => [true], 'fallback' => [false]];
+    }
+
     public function test_imports_asaas_ofx_with_pix_receipts_and_fees(): void
     {
         $ofx = <<<'OFX'
