@@ -6,8 +6,12 @@ use App\Enum\Payment\Condition as PaymentCondition;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Filament\Clusters\Financial\Resources\Components\SelectFinancialCategory;
 use App\Filament\Clusters\Settings\SettingsCluster;
+use App\Filament\Concerns\AuthorizesCompanyPermission;
+use App\Filament\Forms\Components\PaymentConditionFields;
+use App\Filament\Schemas\ProductPricingSettings;
 use App\Models\CompanyEmailPolicy;
 use App\Models\CompanyPreference;
+use App\Services\Product\ProductPricingService;
 use BackedEnum;
 use Filament\Facades\Filament;
 use Filament\Forms;
@@ -21,8 +25,8 @@ use UnitEnum;
 
 class CompanyPreferences extends Page implements Forms\Contracts\HasForms
 {
+    use AuthorizesCompanyPermission;
     use Forms\Concerns\InteractsWithForms;
-    use \App\Filament\Concerns\AuthorizesCompanyPermission;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-cog-6-tooth';
 
@@ -64,6 +68,7 @@ class CompanyPreferences extends Page implements Forms\Contracts\HasForms
             'cancel_bank_slips_when_invoice_cancelled' => CompanyPreference::shouldCancelBankSlipsWhenInvoiceCancelled($companyId),
             'default_quote_validity_days' => CompanyPreference::getDefaultQuoteValidityDays($companyId) ?? 30,
             'default_profit_margin' => CompanyPreference::getDefaultProfitMargin($companyId),
+            'product_pricing' => CompanyPreference::get('product_pricing', $companyId, []),
             'default_value_km' => CompanyPreference::get('default_value_km', $companyId, 3.5),
             'service_order_signature_date_display' => CompanyPreference::get('service_order_signature_date_display', $companyId, 'date'),
             'notify_new_order' => CompanyPreference::get('notify_new_order', $companyId, true),
@@ -132,7 +137,7 @@ class CompanyPreferences extends Page implements Forms\Contracts\HasForms
                             ->searchable()
                             ->placeholder('Selecione um método padrão')
                             ->columnSpan(['md' => 1, 'lg' => 1]),
-                        \App\Filament\Forms\Components\PaymentConditionFields::make('default_payment_condition', 'default_payment_condition_details'),
+                        PaymentConditionFields::make('default_payment_condition', 'default_payment_condition_details'),
                         Forms\Components\Select::make('default_payment_condition')->live()
                             ->label('Condição de Pagamento Padrão')
                             ->options(PaymentCondition::toGroupedSelectArray())
@@ -162,6 +167,7 @@ class CompanyPreferences extends Page implements Forms\Contracts\HasForms
                     ->columns(['md' => 2, 'lg' => 2])
                     ->collapsible(),
 
+                ProductPricingSettings::make('product_pricing'),
                 Section::make('Vendas e Orçamentos')
                     ->description('Configurações relacionadas a vendas e orçamentos')
                     ->icon('heroicon-o-shopping-cart')
@@ -312,6 +318,7 @@ class CompanyPreferences extends Page implements Forms\Contracts\HasForms
     public function save(): void
     {
         $data = $this->form->getState();
+        $pricing = app(ProductPricingService::class)->validate($data['product_pricing'] ?? []);
         $companyId = Filament::getTenant()?->id;
 
         if (! $companyId) {
@@ -325,6 +332,7 @@ class CompanyPreferences extends Page implements Forms\Contracts\HasForms
         }
 
         try {
+            CompanyPreference::set('product_pricing', $pricing, $companyId);
             if (isset($data['default_payment_method'])) {
                 CompanyPreference::setDefaultPaymentMethod($data['default_payment_method'], $companyId);
             }

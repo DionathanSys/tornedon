@@ -6,6 +6,7 @@ use App\Enum\FiscalDocument\Status;
 use App\Enum\Payment\Condition;
 use App\Enum\Payment\Method as PaymentMethod;
 use App\Filament\Clusters\Financial\Resources\Components\SelectFinancialCategory;
+use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Schemas\AcquisitionCostsSchema;
 use App\Filament\Forms\Components\PaymentConditionFields;
 use App\Models\CompanyCreditCard;
 use App\Models\CostCenter;
@@ -16,6 +17,7 @@ use App\Models\SefazDistributionDocument;
 use App\Notification\NotifyService as notify;
 use App\Services\Access\UserAccessService;
 use App\Services\Fiscal\Sefaz\SefazDistributionFinancialLinkService;
+use App\Services\FiscalDocument\AcquisitionCostService;
 use App\Services\FiscalDocument\Actions\GenerateFiscalEntryCardTransactionAction;
 use App\Services\FiscalDocument\Actions\GenerateFiscalEntryPayableAction;
 use App\Services\FiscalDocument\Actions\ProcessFiscalEntryStockAction;
@@ -73,6 +75,11 @@ final class ConfirmEntryAction
                         if ($record->confirmed) {
                             throw new RuntimeException('Esta nota já foi confirmada.');
                         }
+                        abort_unless((int) $record->company_id === (int) Filament::getTenant()?->id, 403);
+                        $costService = app(AcquisitionCostService::class);
+                        $costData = $costService->validate($data['acquisition_costs'] ?? ['allocation' => 'value']);
+                        $costService->preview($record, $costData);
+                        $record->update(['acquisition_costs' => $costData]);
                         $hasPayable = $record->accountPayables()->exists();
                         $stockProcessor = app(ProcessFiscalEntryStockAction::class);
                         $stockResult = $stockProcessor->execute($record, $userId);
@@ -167,6 +174,7 @@ final class ConfirmEntryAction
         $methods = array_filter(PaymentMethod::toSelectArray(), fn ($method) => $method === PaymentMethod::CREDIT_CARD->value ? $canCard : $canPayable, ARRAY_FILTER_USE_KEY);
 
         return [
+            AcquisitionCostsSchema::make($record),
             TextEntry::make('existing_payable_notice')->label('Financeiro existente')
                 ->state('O contas a pagar já vinculado será preservado. A confirmação processará a entrada de estoque sem gerar outra conta.')
                 ->visible($record->accountPayables()->exists())->columnSpanFull(),

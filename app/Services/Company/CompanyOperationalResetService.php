@@ -37,7 +37,7 @@ class CompanyOperationalResetService
         'bank_reconciliation_decisions', 'bank_reconciliation_evaluations',
         'company_card_transactions', 'company_card_statements', 'company_card_statement_items',
         'company_card_statement_payments', 'purchase_closings', 'purchase_closing_fiscal_documents',
-        'purchase_return_credits', 'purchase_return_credit_usages', 'stock_movements',
+        'purchase_return_credits', 'purchase_return_credit_usages', 'stock_movements', 'acquisition_cost_adjustments',
         'temporary_service_order_migration_links', 'temporary_service_order_item_migration_links',
     ];
 

@@ -122,6 +122,11 @@ class ProductInventoryService
             'quantity' => ['required', 'numeric', 'min:0.001'],
             'operational_unit' => ['required', 'string'],
             'unit_price' => ['required', 'numeric', 'min:0'],
+            'freight' => ['nullable', 'numeric', 'min:0'],
+            'expenses' => ['nullable', 'numeric', 'min:0'],
+            'discount' => ['nullable', 'numeric', 'min:0'],
+            'tax_addition' => ['nullable', 'numeric', 'min:0'],
+            'tax_credit' => ['nullable', 'numeric', 'min:0'],
             'reason' => ['required', 'string', 'max:500'],
         ])->validate();
 
@@ -136,6 +141,19 @@ class ProductInventoryService
                     'operational_unit' => $product->unit->value, 'unit_price' => (float) $stock->average_cost,
                     'additional_info' => ['operation' => 'inventory_count', 'previous_quantity' => $stock->quantity_total, 'counted_quantity' => $data['counted_quantity']],
                     'reason' => 'Contagem: '.$data['reason']];
+            } elseif ($data['type'] === 'entry') {
+                $gross = round((float) $data['quantity'] * (float) $data['unit_price'], 2);
+                $total = round($gross + (float) ($data['freight'] ?? 0) + (float) ($data['expenses'] ?? 0)
+                    + (float) ($data['tax_addition'] ?? 0) - (float) ($data['discount'] ?? 0) - (float) ($data['tax_credit'] ?? 0), 2);
+                if ($total < 0) {
+                    throw ValidationException::withMessages(['discount' => 'Descontos e créditos não podem tornar o custo negativo.']);
+                }
+                $data['additional_info'] = ['acquisition_cost' => [
+                    'gross' => $gross, 'freight' => (float) ($data['freight'] ?? 0), 'expenses' => (float) ($data['expenses'] ?? 0),
+                    'discount' => (float) ($data['discount'] ?? 0), 'tax_addition' => (float) ($data['tax_addition'] ?? 0),
+                    'tax_credit' => (float) ($data['tax_credit'] ?? 0), 'total' => $total,
+                ]];
+                $data['unit_price'] = $total / (float) $data['quantity'];
             }
             $service = app(StockMovementService::class);
             $movement = $service->create([...$data, 'product_id' => $product->id, 'company_id' => $company->id,

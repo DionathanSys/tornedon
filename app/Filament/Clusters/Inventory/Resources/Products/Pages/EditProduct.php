@@ -118,6 +118,7 @@ class EditProduct extends EditRecord
     protected function mutateFormDataBeforeFill(array $data): array
     {
         $data['tax'] = $this->record->tax ? $this->record->tax->toArray() : null;
+        $data['custom_pricing_settings'] = $this->record->pricing_settings !== null;
         $stock = $this->record->stock;
         $data['stock'] = [
             'allow_negative' => $stock?->allow_negative ?? false,
@@ -137,6 +138,9 @@ class EditProduct extends EditRecord
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
+        if (! ($this->data['custom_pricing_settings'] ?? false)) {
+            $data['pricing_settings'] = null;
+        }
 
         if (isset($data['tax']['ncm_code'])) {
             $data['tax']['ncm_code'] = str_replace('.', '', $data['tax']['ncm_code']);
@@ -155,7 +159,7 @@ class EditProduct extends EditRecord
                 && ((float) $stock->quantity_total !== 0.0 || (float) $stock->quantity_reserved !== 0.0)) {
                 throw ValidationException::withMessages(['data.has_stock_control' => 'Zere o saldo e resolva as reservas antes de desativar o controle.']);
             }
-            $fields = ['origin_sale_price', 'profit_margin', 'min_sale_price', 'sale_price_value', 'has_stock_control'];
+            $fields = ['origin_sale_price', 'profit_margin', 'pricing_method', 'pricing_settings', 'min_sale_price', 'sale_price_value', 'has_stock_control'];
             $before = $record->only($fields);
             $service = app(ProductService::class);
             $product = $service->update($record, $data, Auth::id());

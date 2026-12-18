@@ -3,12 +3,14 @@
 namespace App\Filament\Clusters\Inventory\Resources\Products\Schemas;
 
 use App\Models\Product;
+use App\Services\Product\ProductPricingService;
 use App\Services\Product\ProductSalePriceService;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Illuminate\Validation\ValidationException;
 
 class ProductInventorySchema
 {
@@ -37,7 +39,7 @@ class ProductInventorySchema
                 ...self::costs(),
                 TextEntry::make('current_sale_price')->label('Preço de venda atual')
                     ->state(fn (Product $record) => app(ProductSalePriceService::class)->resolve($record, $record->stock))
-                    ->money('BRL')->placeholder('Preço livre'),
+                    ->money('BRL')->placeholder(fn (Product $record): string => $record->origin_sale_price?->value === 'free' ? 'Preço livre' : 'Revisar precificação'),
             ]);
     }
 
@@ -95,22 +97,33 @@ class ProductInventorySchema
         $product = clone $record;
         $product->origin_sale_price = $get('origin_sale_price');
         $product->profit_margin = $number($get('profit_margin'));
+        $product->pricing_method = $get('pricing_method') ?? 'markup';
+        $product->pricing_settings = $get('custom_pricing_settings') ? ($get('pricing_settings') ?? []) : null;
         $product->min_sale_price = $number($get('min_sale_price'));
         $product->sale_price_value = $number($get('sale_price_value'));
         $stock = $record->stock;
-        $price = app(ProductSalePriceService::class)->resolve($product, $stock);
+        try {
+            if (in_array($product->origin_sale_price?->value, ['calculated', 'calculated_ii'], true)) {
+                app(ProductPricingService::class)->suggest(1, (float) $product->profit_margin, $product->pricing_method, app(ProductPricingService::class)->settings($product));
+            }
+            $price = app(ProductSalePriceService::class)->resolve($product, $stock);
+        } catch (ValidationException $exception) {
+            return collect($exception->errors())->flatten()->implode(' ');
+        }
         if ($price === null) {
-            return 'Preço livre: informado na venda.';
+            return $product->origin_sale_price?->value === 'free' ? 'Preço livre: informado na venda.' : 'Revise a margem, os impostos e as despesas para calcular o preço.';
         }
         $cost = $product->origin_sale_price?->value === 'calculated_ii'
             ? ((float) $stock?->last_cost ?: (float) $stock?->average_cost) : (float) $stock?->average_cost;
         $format = fn (float $value): string => 'R$ '.number_format($value, 2, ',', '.');
-        $result = 'Prévia: '.$format($price).' | Custo de referência: '.$format($cost);
+        $analysis = app(ProductPricingService::class)->analyze($price, $cost, app(ProductPricingService::class)->settings($product));
+        $result = 'Total ao cliente: '.$format($price).' | Base antes dos tributos por fora: '.$format($analysis['base_price']).' | Custo: '.$format($cost)
+            .' | Impostos: '.$format($analysis['tax']).' | Taxas/comissões/despesas: '.$format($analysis['expenses'] - $analysis['tax']);
         if ($price > 0 && $cost > 0) {
-            $result .= ' | Resultado bruto/un.: '.$format($price - $cost).' | Margem sobre a venda: '.number_format(($price - $cost) / $price * 100, 2, ',', '.').'%';
+            $result .= ' | Contribuição/un.: '.$format($analysis['contribution']).' | Margem sobre o total: '.number_format($analysis['margin'], 2, ',', '.').'%';
         }
 
-        return $result.' — Considera o preço mínimo. Prévia antes de salvar; não inclui despesas e impostos.';
+        return $result.' — Estimativa com as alíquotas vigentes e o preço mínimo; antes das despesas fixas.';
     }
 
     private static function quantity(string $field, string $label): TextEntry

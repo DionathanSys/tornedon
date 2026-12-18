@@ -6,6 +6,7 @@ use App\Enum\Product\OriginSalePrice;
 use App\Models\Product;
 use App\Models\ProductStock;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Resolve o preço de venda de um produto com base em sua configuração (origin_sale_price),
@@ -16,7 +17,7 @@ class ProductSalePriceService
     /**
      * Obtém o preço de venda calculado para o produto.
      *
-     * Retorna null quando origin_sale_price = FREE (o preço é definido livremente pelo usuário).
+     * Retorna null para preço livre ou quando a configuração não permite um preço calculável.
      *
      * @param  Product  $product  Produto com origin_sale_price e profit_margin carregados
      * @param  ProductStock|null  $stock  Registro de estoque (necessário para CALCULATED e CALCULATED_II)
@@ -46,12 +47,18 @@ class ProductSalePriceService
             return 0;
         }
 
-        $price = match ($origin) {
-            OriginSalePrice::FIXED => $this->resolveFixed($product),
-            OriginSalePrice::CALCULATED => $this->resolveCalculated($product, $stock ?? $product->stock),
-            OriginSalePrice::CALCULATED_II => $this->resolveCalculatedII($product, $stock ?? $product->stock),
-            OriginSalePrice::FREE => null,
-        };
+        try {
+            $price = match ($origin) {
+                OriginSalePrice::FIXED => $this->resolveFixed($product),
+                OriginSalePrice::CALCULATED => $this->resolveCalculated($product, $stock ?? $product->stock),
+                OriginSalePrice::CALCULATED_II => $this->resolveCalculatedII($product, $stock ?? $product->stock),
+                OriginSalePrice::FREE => null,
+            };
+        } catch (ValidationException $exception) {
+            Log::warning('Precificação sem solução: revise margem, impostos e despesas.', ['product_id' => $product->id, 'errors' => $exception->errors()]);
+
+            return null;
+        }
 
         // Garante que o preço calculado nunca seja inferior ao mínimo de venda configurado
         if ($price !== null && $product->min_sale_price > 0) {
@@ -118,8 +125,7 @@ class ProductSalePriceService
     }
 
     /**
-     * CALCULATED: Custo médio + margem de lucro.
-     * Fórmula: average_cost × (1 + profit_margin / 100)
+     * CALCULATED: custo médio com acréscimo ou margem, cobrindo tributos/despesas configurados.
      * Se o estoque não for carregado ou não existir, retorna 0.
      */
     private function resolveCalculated(Product $product, ?ProductStock $stock): float
@@ -143,12 +149,11 @@ class ProductSalePriceService
             ]);
         }
 
-        return round($cost * (1 + $margin / 100), 4);
+        return app(ProductPricingService::class)->suggest($cost, $margin, $product->pricing_method ?? 'markup', app(ProductPricingService::class)->settings($product));
     }
 
     /**
-     * CALCULATED_II: Último custo de compra + margem de lucro.
-     * Fórmula: last_cost × (1 + profit_margin / 100)
+     * CALCULATED_II: último custo com acréscimo ou margem, cobrindo tributos/despesas configurados.
      * Fallback para average_cost quando last_cost não estiver disponível.
      * Se o estoque não for carregado ou não existir, retorna 0.
      */
@@ -177,6 +182,6 @@ class ProductSalePriceService
             ]);
         }
 
-        return round($cost * (1 + $margin / 100), 4);
+        return app(ProductPricingService::class)->suggest($cost, $margin, $product->pricing_method ?? 'markup', app(ProductPricingService::class)->settings($product));
     }
 }

@@ -13,6 +13,19 @@ class StockMovement extends Model
     protected static function booted(): void
     {
         $protect = function (self $movement): void {
+            if (isset($movement->getOriginal('additional_info')['acquisition_cost']) && $movement->isDirty([
+                'company_id', 'product_id', 'product_stock_id', 'type', 'quantity', 'base_quantity', 'operational_quantity',
+                'operational_unit', 'base_unit', 'conversion_factor_snapshot', 'unit_price', 'additional_info', 'source_type', 'source_id',
+            ])) {
+                throw new \LogicException('Esta entrada possui composição de custos registrada. Utilize um ajuste de custos ou movimento compensatório.');
+            }
+            if (AcquisitionCostAdjustment::where('entry_movement_id', $movement->id)->exists()) {
+                throw new \LogicException('Entrada com complemento de custo vinculado não pode ser alterada ou excluída.');
+            }
+            if (($movement->additional_info['operation'] ?? null) === 'additional_acquisition_cost'
+                || ($movement->getOriginal('additional_info')['operation'] ?? null) === 'additional_acquisition_cost') {
+                throw new \LogicException('Complementos de custo de aquisição não podem ser alterados ou excluídos.');
+            }
             if ($movement->isAdministrativeCostAdjustment()
                 || ($movement->getOriginal('additional_info')['operation'] ?? null) === 'administrative_cost_adjustment') {
                 throw new \LogicException('Ajuste administrativo de custos não pode ser alterado/excluído. Registre um novo ajuste de custos.');

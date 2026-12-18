@@ -49,15 +49,22 @@ class CalculateStockMovementStateAction
             $previousQuantity = $state['quantity_total'];
             $state['quantity_total'] = round($previousQuantity + $delta, 3);
 
-            if (! $reverse && $movement->isAdministrativeCostAdjustment()) {
+            if (! $reverse && ($movement->additional_info['operation'] ?? null) === 'additional_acquisition_cost') {
+                if ($state['quantity_total'] > 0) {
+                    $state['average_cost'] = round($state['average_cost'] + (float) $movement->additional_info['inventory_amount'] / $state['quantity_total'], 4);
+                }
+                $state['last_cost'] = round((float) $state['last_cost'] + (float) $movement->additional_info['last_cost_delta'], 4);
+            } elseif (! $reverse && $movement->isAdministrativeCostAdjustment()) {
                 $state['average_cost'] = round((float) $movement->additional_info['average_cost'], 4);
                 $state['last_cost'] = round((float) $movement->additional_info['last_cost'], 4);
             } elseif (! $reverse && ($type->isInbound() || ($type === Type::ADJUSTMENT && $delta > 0))
-                && $unitPrice !== null && $unitPrice > 0) {
+                && $unitPrice !== null && ($unitPrice > 0 || isset($movement->additional_info['acquisition_cost']))) {
                 $operationalQuantity = $movement->resolvedOperationalQuantity();
-                $baseCost = $quantity > 0 && $operationalQuantity > 0
+                $baseCost = isset($movement->additional_info['acquisition_cost']) && $quantity > 0
+                    ? round((float) $movement->additional_info['acquisition_cost']['total'] / $quantity, 4)
+                    : ($quantity > 0 && $operationalQuantity > 0
                     ? round($operationalQuantity * $unitPrice / $quantity, 4)
-                    : $unitPrice;
+                    : $unitPrice);
 
                 // Saldo zero/negativo não carrega valor fictício para uma nova compra.
                 $state['average_cost'] = $previousQuantity <= 0 || $state['quantity_total'] <= 0

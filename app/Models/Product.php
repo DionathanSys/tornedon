@@ -30,6 +30,8 @@ class Product extends Model
         'unit',
         'sale_unit',
         'profit_margin',
+        'pricing_method',
+        'pricing_settings',
         'min_sale_price',
         'origin_sale_price',
         'sale_price_value',
@@ -54,6 +56,7 @@ class Product extends Model
         'sale_unit' => Unit::class,
         'origin_sale_price' => OriginSalePrice::class,
         'profit_margin' => 'decimal:2',
+        'pricing_settings' => 'array',
         'min_sale_price' => MoneyCast::class,
         'sale_price_value' => MoneyCast::class,
         'external_reference_codes' => 'array',
@@ -94,6 +97,11 @@ class Product extends Model
     public function stockMovements(): HasMany
     {
         return $this->hasMany(StockMovement::class);
+    }
+
+    public function requisitionItems(): HasMany
+    {
+        return $this->hasMany(RequisitionItem::class);
     }
 
     public function inventoryHistory(): MorphMany

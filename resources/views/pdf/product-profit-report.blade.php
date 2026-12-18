@@ -114,6 +114,12 @@
         </tr>
     </table>
 
+    <p>Despesas variáveis estimadas: <strong>{{ $money($report['summary']['expense_amount']) }}</strong> |
+        Contribuição estimada: <strong>{{ $money($report['summary']['contribution_amount']) }}</strong> |
+        Margem de contribuição: <strong>{{ $decimal($report['summary']['contribution_margin']) }}%</strong>.
+        Antes das despesas fixas. Regras históricas gerenciais; não representa apuração fiscal.
+        {{ $report['summary']['missing_pricing_items'] }} item(ns) sem regra histórica; tributos e taxas não informados considerados zero.</p>
+
     <table class="report-table">
         <tr>
             <th>Produto</th>
@@ -125,11 +131,13 @@
             <th class="text-right">Lucro</th>
             <th class="text-right">Margem</th>
             <th class="text-right">Sem custo</th>
+            <th class="text-right">Despesas estimadas</th>
+            <th class="text-right">Contribuição estimada</th>
         </tr>
 
         @forelse ($report['rows'] as $row)
             <tr>
-                <td>{{ $row['product_code'] !== '' ? '[' . $row['product_code'] . '] ' : '' }}{{ $row['product_name'] }}</td>
+                <td>{{ $row['product_code'] !== '' ? '[' . $row['product_code'] . '] ' : '' }}{{ $row['product_name'] }}<br>ABC faturamento: {{ $row['abc'] }}</td>
                 <td class="text-center">{{ $row['unit_of_measure'] }}</td>
                 <td class="text-right">{{ $decimal($row['quantity'], 3) }}</td>
                 <td class="text-right">{{ number_format($row['sales_count'], 0, ',', '.') }}</td>
@@ -138,10 +146,12 @@
                 <td class="text-right {{ $row['profit_amount'] >= 0 ? 'positive' : 'negative' }}">{{ $money($row['profit_amount']) }}</td>
                 <td class="text-right {{ $row['margin_percent'] >= 0 ? 'positive' : 'negative' }}">{{ $decimal($row['margin_percent']) }}%</td>
                 <td class="text-right">{{ number_format($row['missing_cost_items'], 0, ',', '.') }}</td>
+                <td class="text-right">{{ $money($row['expense_amount']) }}<br>Impostos: {{ $money($row['tax_amount']) }}<br>Taxas: {{ $money($row['fee_amount']) }}<br>Comissões: {{ $money($row['commission_amount']) }}<br>Outras: {{ $money($row['other_expense_amount']) }}</td>
+                <td class="text-right">{{ $money($row['contribution_amount']) }}<br>{{ $decimal($row['contribution_margin']) }}%</td>
             </tr>
         @empty
             <tr>
-                <td colspan="9" class="text-center">Nenhuma venda de produto encontrada para os filtros informados.</td>
+                <td colspan="11" class="text-center">Nenhuma venda de produto encontrada para os filtros informados.</td>
             </tr>
         @endforelse
 
@@ -154,8 +164,21 @@
             <td class="text-right">{{ $money($report['summary']['profit_amount']) }}</td>
             <td class="text-right">{{ $decimal($report['summary']['margin_percent']) }}%</td>
             <td class="text-right">{{ number_format($report['summary']['missing_cost_items'], 0, ',', '.') }}</td>
+            <td class="text-right">{{ $money($report['summary']['expense_amount']) }}</td>
+            <td class="text-right">{{ $money($report['summary']['contribution_amount']) }}<br>{{ $decimal($report['summary']['contribution_margin']) }}%</td>
         </tr>
     </table>
+
+    @if(($report['additionalCosts'] ?? collect())->isNotEmpty())
+        <h3>Custos complementares por data do lançamento</h3>
+        <p>Parcela já consumida: {{ $money($report['summary']['late_consumed_amount']) }}. Ajuste separado, sem reescrever o resultado histórico das vendas.</p>
+        <table class="report-table">
+            <tr><th>Data</th><th>Produto / referência</th><th>Total</th><th>Retido no estoque</th><th>Já consumido</th></tr>
+            @foreach($report['additionalCosts'] as $cost)
+                <tr><td>{{ \Carbon\Carbon::parse($cost->created_at)->format('d/m/Y') }}</td><td>{{ $cost->product_name }} — {{ $cost->reason }}</td><td>{{ $money($cost->amount) }}</td><td>{{ $money($cost->inventory_amount) }}</td><td>{{ $money($cost->consumed_amount) }}</td></tr>
+            @endforeach
+        </table>
+    @endif
 
     <div class="pdf-footer">Gerado em: {{ $report['generatedAt'] }}</div>
 </body>

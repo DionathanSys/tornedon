@@ -51,6 +51,40 @@
             </div>
         </div>
 
+        <x-filament::section heading="Margem de contribuição estimada">
+            <div class="grid gap-4 md:grid-cols-3">
+                <div>Impostos e despesas variáveis: <strong>{{ $this->money($summary['expense_amount']) }}</strong></div>
+                <div>Contribuição: <strong>{{ $this->money($summary['contribution_amount']) }}</strong></div>
+                <div>Margem sobre o total: <strong>{{ $this->decimal($summary['contribution_margin']) }}%</strong></div>
+            </div>
+            <p class="mt-3 text-sm text-gray-500">Estimativa pelas regras vigentes salvas no item da venda, após descontos e antes das despesas fixas. Não representa apuração fiscal. {{ $summary['missing_pricing_items'] }} item(ns) sem regra histórica: tributos e taxas não informados foram considerados zero.</p>
+        </x-filament::section>
+
+        @if($this->additionalCosts->isNotEmpty())
+            <x-filament::section heading="Custos complementares reconhecidos no período">
+                <p class="text-sm text-gray-500">Por data do lançamento do complemento, independentemente do status das vendas. Parcela já consumida: <strong>{{ $this->money($summary['late_consumed_amount']) }}</strong>. É um ajuste separado; não reescreve a margem histórica das vendas.</p>
+                <div class="overflow-x-auto mt-3">
+                    <table class="min-w-full text-sm">
+                        <thead><tr><th class="p-2 text-left">Data</th><th class="p-2 text-left">Produto / referência</th><th class="p-2 text-right">Total</th><th class="p-2 text-right">Retido no estoque</th><th class="p-2 text-right">Já consumido</th></tr></thead>
+                        <tbody>@foreach($this->additionalCosts as $cost)
+                            <tr><td class="p-2">{{ \Carbon\Carbon::parse($cost->created_at)->format('d/m/Y') }}</td><td class="p-2">{{ $cost->product_name }}<br>{{ $cost->reason }}</td><td class="p-2 text-right">{{ $this->money($cost->amount) }}</td><td class="p-2 text-right">{{ $this->money($cost->inventory_amount) }}</td><td class="p-2 text-right">{{ $this->money($cost->consumed_amount) }}</td></tr>
+                        @endforeach</tbody>
+                    </table>
+                </div>
+            </x-filament::section>
+        @endif
+
+        <x-filament::section heading="Evolução mensal da rentabilidade">
+            <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                    <thead><tr><th class="p-2 text-left">Mês</th><th class="p-2 text-right">Vendido</th><th class="p-2 text-right">Custo</th><th class="p-2 text-right">Despesas estimadas</th><th class="p-2 text-right">Contribuição estimada</th></tr></thead>
+                    <tbody>@forelse($this->trend as $month)
+                        <tr><td class="p-2">{{ $month->month }}</td><td class="p-2 text-right">{{ $this->money($month->sold) }}</td><td class="p-2 text-right">{{ $this->money($month->cost) }}</td><td class="p-2 text-right">{{ $this->money($month->expenses) }}</td><td class="p-2 text-right">{{ $this->money($month->contribution) }}</td></tr>
+                    @empty<tr><td colspan="5" class="p-3">Sem vendas no período.</td></tr>@endforelse</tbody>
+                </table>
+            </div>
+        </x-filament::section>
+
         @if($summary['missing_cost_items'] > 0)
             <div class="rounded-xl border border-warning-200 bg-warning-50 p-4 text-sm text-warning-800 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-200">
                 {{ $summary['missing_cost_items'] }} item(ns) no período estão sem custo unitário. O custo desses itens foi considerado como zero no cálculo.
@@ -76,6 +110,8 @@
                             <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Lucro</th>
                             <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Margem</th>
                             <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Sem custo</th>
+                            <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Despesas estimadas</th>
+                            <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Contribuição estimada</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-200 dark:divide-white/10">
@@ -83,6 +119,7 @@
                             <tr class="hover:bg-gray-50 dark:hover:bg-white/5">
                                 <td class="px-4 py-3 text-sm text-gray-900 dark:text-white">
                                     <div class="font-medium">{{ $row['product_name'] }}</div>
+                                    <div class="text-xs">ABC por faturamento: {{ $row['abc'] }}</div>
                                     @if($row['product_code'] !== '')
                                         <div class="text-xs text-gray-500 dark:text-gray-400">{{ $row['product_code'] }}</div>
                                     @endif
@@ -103,10 +140,12 @@
                                     'text-danger-600 dark:text-danger-400' => $row['margin_percent'] < 0,
                                 ])>{{ $this->decimal($row['margin_percent']) }}%</td>
                                 <td class="px-4 py-3 text-right text-sm text-gray-700 dark:text-gray-300">{{ number_format($row['missing_cost_items'], 0, ',', '.') }}</td>
+                                <td class="px-4 py-3 text-right text-sm">{{ $this->money($row['expense_amount']) }}<div class="text-xs">Impostos: {{ $this->money($row['tax_amount']) }}<br>Taxas: {{ $this->money($row['fee_amount']) }}<br>Comissões: {{ $this->money($row['commission_amount']) }}<br>Outras: {{ $this->money($row['other_expense_amount']) }}</div></td>
+                                <td class="px-4 py-3 text-right text-sm"><strong>{{ $this->money($row['contribution_amount']) }}</strong><div>{{ $this->decimal($row['contribution_margin']) }}%</div></td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                                <td colspan="11" class="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
                                     Nenhuma venda de produto encontrada para os filtros informados.
                                 </td>
                             </tr>
@@ -123,6 +162,8 @@
                                 <td class="px-4 py-3 text-right text-sm font-semibold text-gray-950 dark:text-white">{{ $this->money($summary['profit_amount']) }}</td>
                                 <td class="px-4 py-3 text-right text-sm font-semibold text-gray-950 dark:text-white">{{ $this->decimal($summary['margin_percent']) }}%</td>
                                 <td class="px-4 py-3 text-right text-sm font-semibold text-gray-950 dark:text-white">{{ number_format($summary['missing_cost_items'], 0, ',', '.') }}</td>
+                                <td class="px-4 py-3 text-right text-sm font-semibold">{{ $this->money($summary['expense_amount']) }}</td>
+                                <td class="px-4 py-3 text-right text-sm font-semibold">{{ $this->money($summary['contribution_amount']) }} ({{ $this->decimal($summary['contribution_margin']) }}%)</td>
                             </tr>
                         </tfoot>
                     @endif

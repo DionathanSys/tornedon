@@ -7,6 +7,7 @@ use App\Enum\Product\Origin;
 use App\Enum\Product\OriginSalePrice;
 use App\Enum\Product\Unit;
 use App\Filament\Components\NcmCodeInput;
+use App\Filament\Schemas\ProductPricingSettings;
 use App\Models\Category;
 use App\Models\Product;
 use Filament\Facades\Filament;
@@ -215,8 +216,11 @@ class ProductForm
                                     ->collapsible()
                                     ->contained(false)
                                     ->schema([
-                                        Money::make('profit_margin')
-                                            ->label('Acréscimo sobre o custo (%)')
+                                        Select::make('pricing_method')->label('Método de precificação')
+                                            ->options(['markup' => 'Acréscimo sobre o custo', 'margin' => 'Margem de contribuição sobre o total da venda'])
+                                            ->default('markup')->required()->native(false)->live()->columnSpan(['md' => 2, 'lg' => 4]),
+                                        TextInput::make('profit_margin')->numeric()->minValue(0)->maxValue(100)->step(0.01)
+                                            ->label(fn (Get $get): string => $get('pricing_method') === 'margin' ? 'Margem desejada (%)' : 'Acréscimo sobre o custo (%)')
                                             ->live(onBlur: true)
                                             ->columnSpan(['md' => 1, 'lg' => 2])
                                             ->default(0)
@@ -248,6 +252,13 @@ class ProductForm
                                             ->label('Formação do preço')->columnSpanFull()
                                             ->state(fn (Get $get, ?Product $record): string => ProductInventorySchema::preview($get, $record)),
                                     ]),
+                                Toggle::make('custom_pricing_settings')->label('Personalizar impostos e despesas deste produto')
+                                    ->default(fn (?Product $record): bool => $record?->pricing_settings !== null)
+                                    ->afterStateHydrated(fn (Toggle $component, ?Product $record) => $component->state($record?->pricing_settings !== null))
+                                    ->dehydrated(false)->live()
+                                    ->helperText('Desativado: utiliza as alíquotas e despesas das Preferências da Empresa.'),
+                                ProductPricingSettings::make('pricing_settings')
+                                    ->visible(fn (Get $get): bool => (bool) $get('custom_pricing_settings')),
                             ]),
                         Tab::make('Conversões')
                             ->icon(Heroicon::AdjustmentsHorizontal)

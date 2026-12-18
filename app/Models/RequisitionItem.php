@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Casts\MoneyCast;
 use App\Models\Concerns\HasInvoiceDiscount;
 use App\Models\Concerns\ProtectsInvoicedItem;
+use App\Services\Product\ProductPricingService;
 use App\Services\Product\ProductUnitConversionService;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,19 @@ class RequisitionItem extends Model
         static::saving(function (self $item): void {
             if (($item->stock_consumed ?? false) === false) {
                 $item->stock_consumed_at = null;
+            }
+            if (! $item->exists || $item->isDirty('product_id')) {
+                $requisition = $item->requisition()->firstOrFail();
+                $product = Product::where('company_id', $requisition->company_id)->find($item->product_id);
+                $item->pricing_snapshot = $product ? [
+                    'version' => 1,
+                    'estimated' => true,
+                    'captured_at' => now()->toIso8601String(),
+                    'settings' => app(ProductPricingService::class)->settings($product, $requisition->sale_date?->toDateString()),
+                ] : null;
+            } elseif ($item->isDirty('pricing_snapshot')) {
+                // Configurações atuais nunca reescrevem a regra de uma venda anterior.
+                $item->pricing_snapshot = $item->getOriginal('pricing_snapshot');
             }
         });
     }
@@ -64,6 +78,7 @@ class RequisitionItem extends Model
         'stock_consumed_at' => 'datetime',
         'commission_percentage' => 'decimal:2',
         'additional_info' => 'array',
+        'pricing_snapshot' => 'array',
     ];
 
     public function requisition(): BelongsTo

@@ -51,6 +51,10 @@ class ProductInventoryActions
                     TextInput::make('unit_price')->label('Custo por unidade da operação (R$)')->numeric()->minValue(0)->step(0.0001)->required()
                         ->helperText('Na entrada, informe o custo de compra. Para saídas e perdas, use o custo da unidade movimentada.')
                         ->default(fn () => (float) ($product->stock()->value('last_cost') ?: $product->stock()->value('average_cost'))),
+                    ...array_map(fn (string $field, string $label) => TextInput::make($field)->label($label)->numeric()->minValue(0)->step(0.01)->default(0)
+                        ->visible(fn (Get $get): bool => $get('type') === 'entry'),
+                        ['freight', 'expenses', 'discount', 'tax_addition', 'tax_credit'],
+                        ['Frete total adicional (R$)', 'Despesas totais adicionais (R$)', 'Desconto total (R$)', 'Tributos não incluídos no preço, a adicionar (R$)', 'Créditos tributários aproveitáveis, a deduzir (R$)']),
                     Textarea::make('reason')->label('Motivo')->required()->maxLength(500),
                 ])->action(function (array $data, $livewire) use ($product, $refresh): void {
                     app(ProductInventoryService::class)->move($product, $data, Auth::user(), Filament::getTenant());

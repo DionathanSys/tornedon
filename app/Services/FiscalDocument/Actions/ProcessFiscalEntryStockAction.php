@@ -5,6 +5,7 @@ namespace App\Services\FiscalDocument\Actions;
 use App\Enum\StockMovement\Type as MovementType;
 use App\Models\FiscalDocument;
 use App\Models\ProductStock;
+use App\Services\FiscalDocument\AcquisitionCostService;
 use App\Services\Product\ProductUnitConversionService;
 use App\Services\StockMovement\StockMovementService;
 use Illuminate\Support\Facades\Log;
@@ -25,6 +26,7 @@ class ProcessFiscalEntryStockAction
         }
 
         $document->loadMissing(['items.product', 'items.product.stock']);
+        $costs = app(AcquisitionCostService::class)->preview($document);
 
         $result = [
             'stock_movements' => 0,
@@ -92,7 +94,10 @@ class ProcessFiscalEntryStockAction
 
             $movement = $this->stockMovementService->create(array_merge($movementData, [
                 'type' => MovementType::ENTRY->value,
-                'unit_price' => (float) $item->unit_price,
+                // O custo total precisa ser dividido pela unidade operacional do movimento,
+                // que pode ser a tributável quando a comercial não está cadastrada.
+                'unit_price' => $costs[$item->id]['total'] / (float) ($movementData['operational_quantity'] ?? $movementData['quantity']),
+                'additional_info' => ['acquisition_cost' => $costs[$item->id], 'fiscal_document_item_id' => $item->id],
                 'reason' => "Nota de Entrada #{$document->document_number} - Produto: {$product->product_code}",
                 'source_type' => 'fiscal_document',
                 'source_id' => $document->id,
