@@ -4,6 +4,7 @@
 
 - **Configurações → Preferências → Impostos e despesas estimados de venda**: regras padrão da empresa.
 - **Estoque → Produtos → Custos e preços**: método, percentual, preço mínimo e simulação; opcionalmente personalizar impostos/despesas para o produto.
+- **Estoque → Gestão de produtos**: catálogo pesquisável com filtros e painel lateral de custos, estoque, vendas e simulação de preços, sem abrir o cadastro. A simulação não salva alterações. No celular, o painel aparece abaixo da lista e a seleção leva aos detalhes.
 - **Nota de entrada → Confirmar → Custo de aquisição para o estoque**: composição e rateio antes de movimentar o estoque.
 - **Nota de entrada confirmada → Adicionar custo à entrada**: complemento recebido posteriormente, por item da entrada.
 - **Relatórios financeiros → Lucro por Produto**: lucro bruto, contribuição estimada, evolução mensal, ABC por faturamento e exportação PDF/CSV.
