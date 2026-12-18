@@ -3,6 +3,7 @@
 namespace App\Filament\Management\Resources\Users;
 
 use App\Enum\User\ManagementRole;
+use App\Filament\Management\Actions\LogoutUserSessionsAction;
 use App\Filament\Management\Resources\Users\Pages\CreateUser;
 use App\Filament\Management\Resources\Users\Pages\EditUser;
 use App\Filament\Management\Resources\Users\Pages\ListUsers;
@@ -139,6 +140,9 @@ class UserResource extends Resource
                     ->label('Atualizado em')
                     ->dateTime('d/m/Y H:i')
                     ->sortable(),
+            ])
+            ->recordActions([
+                LogoutUserSessionsAction::make(),
             ])
             ->defaultSort('name');
     }

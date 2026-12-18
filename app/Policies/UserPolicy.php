@@ -36,6 +36,11 @@ class UserPolicy
         return app(UserAdministrationService::class)->canDelete($user, $target);
     }
 
+    public function logoutSessions(User $user, User $target): bool
+    {
+        return $this->update($user, $target);
+    }
+
     public function deleteAny(User $user): bool
     {
         return false;

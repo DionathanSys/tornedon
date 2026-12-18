@@ -3,6 +3,7 @@
 namespace App\Filament\Management\Resources\Users\Pages;
 
 use App\Enum\User\ManagementRole;
+use App\Filament\Management\Actions\LogoutUserSessionsAction;
 use App\Filament\Management\Resources\Users\UserResource;
 use App\Models\User;
 use App\Services\Access\UserAccessConfigurationService;
@@ -29,6 +30,7 @@ class EditUser extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            LogoutUserSessionsAction::make(),
             DeleteAction::make()
                 ->icon(Heroicon::Trash)
                 ->visible(fn (User $record): bool => Gate::allows('delete', $record)),

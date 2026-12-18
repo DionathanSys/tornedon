@@ -5,9 +5,33 @@ namespace App\Services\Management;
 use App\Enum\User\ManagementRole;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class UserAdministrationService
 {
+    public function logoutSessions(User $actor, User $target): void
+    {
+        Gate::forUser($actor)->authorize('logoutSessions', $target);
+
+        if (config('session.driver') !== 'database') {
+            throw ValidationException::withMessages([
+                'sessions' => 'O encerramento de sessões exige o driver de sessão database.',
+            ]);
+        }
+
+        $target->getConnection()->transaction(function () use ($target): void {
+            $target->forceFill(['remember_token' => Str::random(60)])->save();
+
+            DB::connection(config('session.connection'))
+                ->table(config('session.table', 'sessions'))
+                ->where('user_id', $target->getKey())
+                ->delete();
+        });
+    }
+
     public function assertCanCreate(User $actor, mixed $requestedRole): void
     {
         $role = $this->resolveRole($requestedRole);
