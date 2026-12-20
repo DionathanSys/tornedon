@@ -29,12 +29,12 @@ use Illuminate\Support\HtmlString;
 
 final class MovementFinancialActions
 {
-    public static function make(): array
+    public static function make(?CashMovementListingAccess $access = null): array
     {
         return [
             Action::make('reverse_movement')->label('Estorno')->icon('heroicon-o-arrow-uturn-left')->color('warning')
                 ->visible(fn (CashMovement $record) => ! ($record->origin_type === 'manual' && filled($record->transfer_group_id)) && ! $record->reversal_of_id && ! $record->reversed_at)
-                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'reverse', $livewire))
+                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'reverse', $livewire, $access))
                 ->modalDescription('Registra uma movimentação inversa na data efetiva do estorno. O movimento original e seus vínculos bancários serão preservados.')
                 ->schema([
                     DatePicker::make('date')->label('Data efetiva do estorno')->default(now()->toDateString())->required(),
@@ -45,10 +45,10 @@ final class MovementFinancialActions
                     $service = app(CashMovementService::class);
                     self::notify($action, $service->reverseMovement($record, $data['date'], $data['reason'], auth()->id()) !== null, $service);
                 }),
-            DeleteMovementAction::make(),
+            DeleteMovementAction::make($access),
             Action::make('reverse_movement_reconciliation')->label('Desfazer conciliação')->icon('heroicon-o-link-slash')
                 ->visible(fn (CashMovement $record) => $record->hasStatementLinks())
-                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'view', $livewire) && self::canBank('reverse', $livewire))
+                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'view', $livewire, $access) && self::canBank('reverse', $livewire, $access))
                 ->schema(fn (CashMovement $record) => [
                     Select::make('line_id')->label('Conciliação bancária')->options(self::linkedLines($record)->get()->mapWithKeys(fn ($line) => [$line->id => self::lineLabel($line)]))
                         ->default(fn () => self::linkedLines($record)->value('id'))->live()->required(),
@@ -72,7 +72,7 @@ final class MovementFinancialActions
                     self::notify($action, $service->reverseReconciliation($line, auth()->id(), $data['reason'], $delete) !== null, $service);
                 }),
             Action::make('open_reconciliation')->label('Abrir conciliação')->icon('heroicon-o-link')
-                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'view', $livewire) && self::canBank('view', $livewire))
+                ->authorize(fn (CashMovement $record, $livewire) => self::can($record, 'view', $livewire, $access) && self::canBank('view', $livewire, $access))
                 ->modalHeading('Conciliação do movimento')->modalSubmitActionLabel('Vincular movimento')
                 ->modalSubmitAction(fn (Action $action, CashMovement $record) => $action->visible(! $record->hasStatementLinks()))
                 ->modalDescription(fn (CashMovement $record) => $record->hasStatementLinks()
@@ -96,7 +96,7 @@ final class MovementFinancialActions
         ];
     }
 
-    public static function can(CashMovement $record, string $ability, ?object $livewire = null): bool
+    public static function can(CashMovement $record, string $ability, ?object $livewire = null, ?CashMovementListingAccess $access = null): bool
     {
         if ((int) $record->company_id !== (int) Filament::getTenant()?->id) {
             return false;
@@ -107,6 +107,10 @@ final class MovementFinancialActions
         }
         $records = $ability === 'delete' ? $original->reversals->collect()->prepend($original) : collect([$record]);
         if (Filament::getCurrentPanel()?->getId() !== 'bpo') {
+            if ($access) {
+                return $records->every(fn ($item) => $access->allows($item, $ability === 'reverse' ? 'update' : $ability));
+            }
+
             return $records->every(fn ($item) => (int) $item->company_id === (int) $record->company_id
                 && Gate::allows('view', $item) && Gate::allows($ability === 'reverse' ? 'update' : $ability, $item));
         }
@@ -194,10 +198,10 @@ final class MovementFinancialActions
         return $query;
     }
 
-    private static function canBank(string $ability, object $livewire): bool
+    private static function canBank(string $ability, object $livewire, ?CashMovementListingAccess $access = null): bool
     {
         if (Filament::getCurrentPanel()?->getId() !== 'bpo') {
-            return Gate::allows('viewAny', BankStatementImport::class);
+            return $access ? $access->allowsBank() : Gate::allows('viewAny', BankStatementImport::class);
         }
         $permissions = method_exists($livewire, 'movementPermissionScopes') ? $livewire->movementPermissionScopes()
             : app(CompanyAuthorization::class)->effectivePermissions(auth()->user(), Filament::getTenant());

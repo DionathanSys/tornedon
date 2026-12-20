@@ -20,11 +20,11 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class DeleteMovementAction
 {
-    public static function make(): Action
+    public static function make(?CashMovementListingAccess $access = null): Action
     {
         return Action::make('delete_safely')->label('Excluir registro')->icon('heroicon-o-trash')->color('danger')
             ->visible(fn (CashMovement $record) => ! (($record->reversalOf ?? $record)->origin_type === 'manual' && filled(($record->reversalOf ?? $record)->transfer_group_id)))
-            ->authorize(fn (CashMovement $record, $livewire) => MovementFinancialActions::can($record, 'delete', $livewire))
+            ->authorize(fn (CashMovement $record, $livewire) => MovementFinancialActions::can($record, 'delete', $livewire, $access))
             ->requiresConfirmation()->modalHeading('Excluir registro financeiro')->modalWidth('4xl')
             ->modalDescription('Confira o movimento original, os estornos associados e as pendências antes de confirmar a exclusão.')
             ->modalContent(fn (CashMovement $record) => view('filament.financial.cash-movement-deletion', self::summary($record)))

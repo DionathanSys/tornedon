@@ -14,9 +14,9 @@ use Illuminate\Support\Facades\Auth;
 
 final class EditTransferAction
 {
-    public static function make(): Action
+    public static function make(?CashMovementListingAccess $access = null): Action
     {
-        return Action::make('edit_transfer')
+        $action = Action::make('edit_transfer')
             ->label('Editar transferencia')
             ->icon(Heroicon::PencilSquare)
             ->color('warning')
@@ -40,6 +40,8 @@ final class EditTransferAction
 
                 notify::success(message: $service->getMessageUser());
             });
+
+        return $access ? $action->authorize(fn (CashMovement $record) => $access->allows($record, 'update')) : $action;
     }
 
     private static function fillData(CashMovement $record): array

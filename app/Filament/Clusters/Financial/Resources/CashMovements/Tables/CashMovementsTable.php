@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Financial\Resources\CashMovements\Tables;
 
 use App\Enum\Financial\CashMovementDirection;
 use App\Filament\Clusters\Financial\Actions\RefreshChartAccountFromCategoryBulkAction;
+use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\CashMovementListingAccess;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\CreateTransferAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\EditTransferAction;
 use App\Filament\Clusters\Financial\Resources\CashMovements\Actions\MovementFinancialActions;
@@ -34,6 +35,8 @@ class CashMovementsTable
 {
     public static function configure(Table $table): Table
     {
+        $access = new CashMovementListingAccess;
+
         return $table
             ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->columnManagerColumns(['default' => 1, 'md' => 3])
@@ -170,12 +173,14 @@ class CashMovementsTable
             ->recordUrl(null)
             ->recordActions([
                 ActionGroup::make([
-                    ViewAction::make()->label('Origem e histórico'),
+                    ViewAction::make()->label('Origem e histórico')
+                        ->authorize(fn (CashMovement $record) => $access->allows($record, 'view')),
                     EditAction::make()
-                        ->visible(fn ($record): bool => $record->origin_type === 'manual' && ! $record->isTransfer()),
-                    EditTransferAction::make(),
-                    ReverseTransferAction::make(),
-                    ...MovementFinancialActions::make(),
+                        ->visible(fn ($record): bool => $record->origin_type === 'manual' && ! $record->isTransfer())
+                        ->authorize(fn (CashMovement $record) => $access->allows($record, 'update')),
+                    EditTransferAction::make($access),
+                    ReverseTransferAction::make($access),
+                    ...MovementFinancialActions::make($access),
                 ])
                     ->iconButton()
                     ->icon('heroicon-o-bars-3'),

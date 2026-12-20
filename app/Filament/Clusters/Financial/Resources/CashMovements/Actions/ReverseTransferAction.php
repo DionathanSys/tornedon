@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Auth;
 
 final class ReverseTransferAction
 {
-    public static function make(): Action
+    public static function make(?CashMovementListingAccess $access = null): Action
     {
-        return Action::make('reverse_transfer')
+        $action = Action::make('reverse_transfer')
             ->label('Estornar transferencia')
             ->icon(Heroicon::ArrowUturnLeft)
             ->color('danger')
@@ -34,5 +34,7 @@ final class ReverseTransferAction
 
                 notify::success(message: $service->getMessageUser());
             });
+
+        return $access ? $action->authorize(fn (CashMovement $record) => $access->allows($record, 'update')) : $action;
     }
 }
