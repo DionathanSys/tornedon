@@ -6,6 +6,10 @@ use App\Models\Company;
 use App\Services\Fiscal\NfeConfigService;
 use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\SefazDfeDistributionService;
+use DOMDocument;
+use DOMXPath;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class SefazDfeDistributionServiceTest extends TestCase
@@ -38,6 +42,34 @@ class SefazDfeDistributionServiceTest extends TestCase
         $this->assertStringContainsString('<tpAmb>1</tpAmb>', $xml);
         $this->assertStringContainsString('<consNSU>', $xml);
         $this->assertStringContainsString('<NSU>000000000000015</NSU>', $xml);
+    }
+
+    public function test_it_builds_a_key_query_without_using_the_summary_nsu(): void
+    {
+        $key = '35260412345678000199550010000003211000000321';
+        $xml = app(SefazDfeDistributionService::class)->buildSoapRequestXml(1, '22345678000188', 'chave_acesso', $key, '35');
+        $document = new DOMDocument;
+        $document->loadXML($xml);
+        $xpath = new DOMXPath($document);
+        $xpath->registerNamespace('nfe', 'http://www.portalfiscal.inf.br/nfe');
+
+        $this->assertSame($key, $xpath->evaluate('string(//nfe:distDFeInt/nfe:consChNFe/nfe:chNFe)'));
+        $this->assertSame(0, $xpath->query('//nfe:consNSU | //nfe:distNSU')->length);
+        $this->assertSame('22345678000188', $xpath->evaluate('string(//nfe:distDFeInt/nfe:CNPJ)'));
+    }
+
+    #[DataProvider('invalidAccessKeys')]
+    public function test_it_rejects_invalid_key_lengths(string $key): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Chave de acesso inválida');
+
+        app(SefazDfeDistributionService::class)->buildSoapRequestXml(1, '22345678000188', 'chave_acesso', $key, '35');
+    }
+
+    public static function invalidAccessKeys(): array
+    {
+        return [[''], ['000000000000050'], [str_repeat('1', 43)], [str_repeat('1', 45)]];
     }
 
     public function test_it_parses_successful_distribution_with_documents(): void

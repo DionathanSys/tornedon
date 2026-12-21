@@ -57,17 +57,24 @@ class SefazDfeDistributionService
             throw new RuntimeException('CNPJ inválido para consulta DF-e.');
         }
 
-        if ($value === '' || strlen($value) > 15) {
-            throw new RuntimeException('NSU inválido para consulta DF-e.');
-        }
-
-        if (! in_array($mode, ['ultimo_nsu', 'numero_nsu'], true)) {
+        if (! in_array($mode, ['ultimo_nsu', 'numero_nsu', 'chave_acesso'], true)) {
             throw new RuntimeException('Modo de consulta DF-e inválido.');
         }
 
-        $normalizedValue = str_pad($value, 15, '0', STR_PAD_LEFT);
-        $operationTag = $mode === 'ultimo_nsu' ? 'distNSU' : 'consNSU';
-        $valueTag = $mode === 'ultimo_nsu' ? 'ultNSU' : 'NSU';
+        if ($mode === 'chave_acesso') {
+            if (strlen($value) !== 44) {
+                throw new RuntimeException('Chave de acesso inválida para consulta DF-e.');
+            }
+        } elseif ($value === '' || strlen($value) > 15) {
+            throw new RuntimeException('NSU inválido para consulta DF-e.');
+        }
+
+        $normalizedValue = $mode === 'chave_acesso' ? $value : str_pad($value, 15, '0', STR_PAD_LEFT);
+        [$operationTag, $valueTag] = match ($mode) {
+            'ultimo_nsu' => ['distNSU', 'ultNSU'],
+            'numero_nsu' => ['consNSU', 'NSU'],
+            'chave_acesso' => ['consChNFe', 'chNFe'],
+        };
 
         $document = new DOMDocument('1.0', 'UTF-8');
         $document->formatOutput = false;

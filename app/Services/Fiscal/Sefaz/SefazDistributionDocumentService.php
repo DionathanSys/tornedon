@@ -18,6 +18,7 @@ use App\Models\SefazDistributionNsu;
 use App\Models\SefazDistributionReceipt;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
+use App\Services\Fiscal\Sefaz\DTO\DfeDistributionResult;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -404,6 +405,27 @@ class SefazDistributionDocumentService
         );
     }
 
+    public function recordRefreshResponse(
+        SefazDistributionDocument $document,
+        DfeDistributionResult $result,
+        string $rawResponsePath,
+        int $attemptNumber,
+    ): void {
+        $this->withLockedDocument($document, function (SefazDistributionDocument $locked) use ($result, $rawResponsePath, $attemptNumber) {
+            $locked->forceFill([
+                'raw_response_path' => $rawResponsePath,
+                'distribution_payload' => array_merge($locked->distribution_payload ?? [], [
+                    'refresh' => array_merge($result->toSummary(), [
+                        'query_mode' => 'chave_acesso',
+                        'attempt_number' => $attemptNumber,
+                        'queried_at' => now()->toIso8601String(),
+                        'raw_response_path' => $rawResponsePath,
+                    ]),
+                ]),
+            ])->save();
+        });
+    }
+
     public function markRefreshFailure(SefazDistributionDocument $document, string $message): void
     {
         $this->withLockedDocument($document, fn ($locked) => $this->applyRefreshFailure($locked, $message));
@@ -419,10 +441,10 @@ class SefazDistributionDocumentService
         $document->forceFill([
             'status' => Status::ERROR,
             'distribution_payload' => array_merge($document->distribution_payload ?? [], [
-                'refresh' => [
+                'refresh' => array_merge($document->distribution_payload['refresh'] ?? [], [
                     'error' => $message,
                     'failed_at' => now()->toIso8601String(),
-                ],
+                ]),
             ]),
             'last_action' => 'refresh_failed',
             'last_action_at' => now(),

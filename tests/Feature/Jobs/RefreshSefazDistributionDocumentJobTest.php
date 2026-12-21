@@ -14,7 +14,11 @@ use App\Services\Fiscal\Sefaz\DTO\DfeDistributionResult;
 use App\Services\Fiscal\Sefaz\SefazDfeDistributionService;
 use App\Services\Fiscal\Sefaz\SefazDfeStorageService;
 use App\Services\Fiscal\Sefaz\SefazDistributionDocumentService;
+use Illuminate\Bus\UniqueLock;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Mockery;
@@ -42,9 +46,18 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
             'last_seen_at' => now(),
         ]);
 
+        app(SefazDistributionDocumentService::class)->persistFromDistribution($company, new DfeDistributionDocument(
+            nsu: '000000000000050',
+            schema: 'resNFe_v1.01.xsd',
+            xml: '<resNFe xmlns="http://www.portalfiscal.inf.br/nfe"><chNFe>'.$document->document_key.'</chNFe><CNPJ>12345678000199</CNPJ><xNome>Fornecedor Teste</xNome></resNFe>',
+            accessKey: $document->document_key,
+        ), 'summary-response.xml');
+
         $service = Mockery::mock(SefazDfeDistributionService::class);
         $service->shouldReceive('distribute')
             ->once()
+            ->withArgs(fn (Company $actualCompany, string $mode, string $value): bool => $actualCompany->is($company)
+                && $mode === 'chave_acesso' && $value === $document->document_key)
             ->andReturn(new DfeDistributionResult(
                 success: true,
                 statusCode: '138',
@@ -54,7 +67,7 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
                 rawXml: '<retDistDFeInt/>',
                 documents: [
                     new DfeDistributionDocument(
-                        nsu: '000000000000050',
+                        nsu: '000000000000051',
                         schema: 'procNFe_v4.00.xsd',
                         xml: $this->fullXml(),
                         accessKey: '35260412345678000199550010000003211000000321',
@@ -79,6 +92,9 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
         $this->assertNotNull($document->import_ready_at);
         $this->assertCount(1, $document->items_json ?? []);
         $this->assertNotNull($document->full_xml_path);
+        $this->assertSame('000000000000051', $document->nsu);
+        $this->assertDatabaseCount('sefaz_distribution_receipts', 2);
+        $this->assertSame('138', data_get($document->distribution_payload, 'refresh.status_code'));
         Storage::disk('local')->assertExists($document->full_xml_path);
     }
 
@@ -108,8 +124,8 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
             ->once()
             ->withArgs(function (Company $actualCompany, string $mode, string $value) use ($company): bool {
                 return $actualCompany->is($company)
-                    && $mode === 'numero_nsu'
-                    && $value === '000000000000050';
+                    && $mode === 'chave_acesso'
+                    && $value === '35260412345678000199550010000003211000000321';
             })
             ->andReturn(new DfeDistributionResult(
                 success: true,
@@ -143,6 +159,130 @@ class RefreshSefazDistributionDocumentJobTest extends TestCase
         $this->assertSame(Status::FULL_XML_AVAILABLE, $document->status);
         $this->assertNotSame('sefaz/distribution/company-'.$company->id.'/missing.xml', $document->full_xml_path);
         Storage::disk('local')->assertExists($document->full_xml_path);
+    }
+
+    public function test_it_records_an_empty_response_and_enqueues_the_next_attempt_despite_the_current_unique_lock(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        Log::spy();
+        $this->freezeTime();
+        $document = $this->createWaitingDocument();
+        $job = new RefreshSefazDistributionDocumentJob($document->id, 1);
+        $lock = new UniqueLock(Cache::store());
+        $this->assertTrue($lock->acquire($job));
+
+        try {
+            $service = Mockery::mock(SefazDfeDistributionService::class);
+            $service->shouldReceive('distribute')->once()->andReturn(new DfeDistributionResult(
+                success: true, statusCode: '137', statusMessage: 'Nenhum documento localizado',
+                ultNsu: null, maxNsu: null, rawXml: '<retDistDFeInt><cStat>137</cStat></retDistDFeInt>',
+            ));
+
+            $job->handle($service, app(SefazDistributionDocumentService::class), app(SefazDfeStorageService::class));
+
+            $document->refresh();
+            $this->assertSame(ManifestationStatus::ACCEPTED, $document->manifestation_status);
+            $this->assertSame(Status::MANIFESTED_WAITING_FULL_XML, $document->status);
+            $this->assertSame('137', data_get($document->distribution_payload, 'refresh.status_code'));
+            $this->assertSame('chave_acesso', data_get($document->distribution_payload, 'refresh.query_mode'));
+            Storage::disk('local')->assertExists($document->raw_response_path);
+            Queue::assertPushed(RefreshSefazDistributionDocumentJob::class, fn ($retry): bool => $retry->uniqueId() === (new RefreshSefazDistributionDocumentJob($document->id, 2))->uniqueId()
+                && $retry->delay->equalTo(now()->addMinutes(5)));
+            Log::shouldHaveReceived('info')->with('RefreshSefazDistributionDocumentJob: resposta da SEFAZ na busca do XML completo', Mockery::on(fn ($context): bool => $context['status_code'] === '137'))->once();
+        } finally {
+            $lock->release($job);
+            $lock->release(new RefreshSefazDistributionDocumentJob($document->id, 2));
+        }
+    }
+
+    public function test_it_preserves_a_sefaz_rejection_instead_of_silently_retrying(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $document = $this->createWaitingDocument();
+        $service = Mockery::mock(SefazDfeDistributionService::class);
+        $service->shouldReceive('distribute')->once()->andReturn(new DfeDistributionResult(
+            success: false, statusCode: '656', statusMessage: 'Consumo indevido',
+            ultNsu: null, maxNsu: null, rawXml: '<retDistDFeInt><cStat>656</cStat></retDistDFeInt>',
+        ));
+
+        (new RefreshSefazDistributionDocumentJob($document->id))->handle(
+            $service, app(SefazDistributionDocumentService::class), app(SefazDfeStorageService::class),
+        );
+
+        $document->refresh();
+        $this->assertSame(Status::ERROR, $document->status);
+        $this->assertSame(ManifestationStatus::ACCEPTED, $document->manifestation_status);
+        $this->assertStringContainsString('656 - Consumo indevido', $document->last_error_message);
+        $this->assertSame('656', data_get($document->distribution_payload, 'refresh.status_code'));
+        Storage::disk('local')->assertExists($document->raw_response_path);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_it_records_the_last_sefaz_response_when_automatic_attempts_are_exhausted(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $document = $this->createWaitingDocument();
+        $service = Mockery::mock(SefazDfeDistributionService::class);
+        $service->shouldReceive('distribute')->once()->andReturn(new DfeDistributionResult(
+            success: true, statusCode: '137', statusMessage: 'Nenhum documento localizado',
+            ultNsu: null, maxNsu: null, rawXml: '<retDistDFeInt/>',
+        ));
+
+        (new RefreshSefazDistributionDocumentJob($document->id, 6))->handle(
+            $service, app(SefazDistributionDocumentService::class), app(SefazDfeStorageService::class),
+        );
+
+        $document->refresh();
+        $this->assertSame(6, data_get($document->distribution_payload, 'refresh.attempt_number'));
+        $this->assertSame('137', data_get($document->distribution_payload, 'refresh.status_code'));
+        $this->assertStringContainsString('137 - Nenhum documento localizado', $document->last_error_message);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_it_does_not_persist_a_different_invoice_returned_by_the_key_query(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+        $document = $this->createWaitingDocument();
+        $otherKey = '35260412345678000199550010000003221000000322';
+        $service = Mockery::mock(SefazDfeDistributionService::class);
+        $service->shouldReceive('distribute')->once()->andReturn(new DfeDistributionResult(
+            success: true, statusCode: '138', statusMessage: 'Documento localizado',
+            ultNsu: null, maxNsu: null, rawXml: '<retDistDFeInt/>',
+            documents: [new DfeDistributionDocument(
+                '000000000000051', 'procNFe_v4.00.xsd',
+                str_replace($document->document_key, $otherKey, $this->fullXml()), $otherKey,
+            )],
+        ));
+
+        (new RefreshSefazDistributionDocumentJob($document->id))->handle(
+            $service, app(SefazDistributionDocumentService::class), app(SefazDfeStorageService::class),
+        );
+
+        $document->refresh();
+        $this->assertFalse($document->full_xml_available);
+        $this->assertStringContainsString('chave de acesso diferente', $document->last_error_message);
+        $this->assertDatabaseCount('sefaz_distribution_documents', 1);
+        $this->assertDatabaseCount('sefaz_distribution_receipts', 0);
+        Queue::assertNothingPushed();
+    }
+
+    private function createWaitingDocument(): SefazDistributionDocument
+    {
+        return SefazDistributionDocument::query()->create([
+            'company_id' => $this->createCompany()->id,
+            'document_key' => '35260412345678000199550010000003211000000321',
+            'nsu' => '000000000000050',
+            'schema' => 'resNFe_v1.01.xsd',
+            'document_type' => 'nfe',
+            'status' => Status::MANIFESTED_WAITING_FULL_XML,
+            'manifestation_status' => ManifestationStatus::ACCEPTED,
+            'full_xml_available' => false,
+            'last_seen_at' => now(),
+        ]);
     }
 
     protected function tearDown(): void

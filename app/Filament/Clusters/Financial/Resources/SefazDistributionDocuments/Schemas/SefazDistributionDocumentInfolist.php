@@ -98,6 +98,17 @@ class SefazDistributionDocumentInfolist
                             ->label('Último erro')
                             ->placeholder('-')
                             ->columnSpanFull(),
+                        TextEntry::make('distribution_payload.refresh.status_code')
+                            ->label('Código da última busca do XML')
+                            ->placeholder('Ainda não consultado'),
+                        TextEntry::make('distribution_payload.refresh.status_message')
+                            ->label('Resposta da SEFAZ na busca do XML')
+                            ->placeholder('-')
+                            ->columnSpan(2),
+                        TextEntry::make('distribution_payload.refresh.queried_at')
+                            ->label('Última busca do XML em')
+                            ->dateTime('d/m/Y H:i:s')
+                            ->placeholder('-'),
                     ])
                     ->columns(4),
                 Section::make('Timeline operacional')
