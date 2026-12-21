@@ -141,16 +141,70 @@ class SefazUploadedXmlServiceTest extends TestCase
 
         Livewire::test(ListSefazDistributionDocuments::class)
             ->callAction('uploadXml', data: [
-                'xml_file' => UploadedFile::fake()->createWithContent('nota.xml', $this->fullXml()),
+                'xml_file' => [UploadedFile::fake()->createWithContent('nota.xml', $this->fullXml())],
             ])
             ->assertHasNoActionErrors()
-            ->assertActionMounted('uploadXml')
+            ->assertActionNotMounted('uploadXml')
             ->assertNotified(Notification::make()
-                ->title('XML não registrado')
-                ->body('O CNPJ do destinatário do XML não corresponde ao CNPJ da empresa ativa. Selecione a empresa destinatária para enviar este XML.')
-                ->danger());
+                ->title('Upload de XMLs concluído')
+                ->body("XMLs registrados: 0. Arquivos não registrados: 1.\nnota.xml: O CNPJ do destinatário do XML não corresponde ao CNPJ da empresa ativa. Selecione a empresa destinatária para enviar este XML.")
+                ->danger()
+                ->persistent());
 
         $this->assertDatabaseCount('sefaz_distribution_documents', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles('sefaz/distribution/uploads'));
+    }
+
+    #[DataProvider('uploadBatchProvider')]
+    public function test_it_uploads_multiple_xmls_and_continues_after_a_rejection(bool $includeInvalid): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $company = Company::factory()->create(['document_number' => '22345678000188']);
+        $user->companies()->attach($company, ['role' => 'owner', 'is_active' => true]);
+        $this->actingAs($user);
+        Filament::setCurrentPanel('admin');
+        Filament::setTenant($company);
+
+        $files = [];
+        if ($includeInvalid) {
+            $files[] = UploadedFile::fake()->createWithContent('invalido.xml', '<evento/>');
+        }
+        $files[] = UploadedFile::fake()->createWithContent('nota-20.xml', $this->fullXml());
+        $files[] = UploadedFile::fake()->createWithContent('nota-21.xml', str_replace(
+            ['42260445790457000185557000000000201122876237', '<nNF>20</nNF>'],
+            ['42260445790457000185557000000000211122876237', '<nNF>21</nNF>'],
+            $this->fullXml(),
+        ));
+
+        $notification = Notification::make()->title('Upload de XMLs concluído');
+        if ($includeInvalid) {
+            $notification
+                ->body("XMLs registrados: 2. Arquivos não registrados: 1.\ninvalido.xml: O arquivo enviado não é um XML de NF-e ou resumo de NF-e compatível com a inbox de DF-e.")
+                ->warning()
+                ->persistent();
+        } else {
+            $notification->body('XMLs registrados: 2. Arquivos não registrados: 0.')->success();
+        }
+
+        Livewire::test(ListSefazDistributionDocuments::class)
+            ->callAction('uploadXml', data: ['xml_file' => $files])
+            ->assertHasNoActionErrors()
+            ->assertActionNotMounted('uploadXml')
+            ->assertNotified($notification);
+
+        $this->assertDatabaseCount('sefaz_distribution_documents', 2);
+        $this->assertDatabaseHas('sefaz_distribution_documents', ['company_id' => $company->id, 'document_number' => '20']);
+        $this->assertDatabaseHas('sefaz_distribution_documents', ['company_id' => $company->id, 'document_number' => '21']);
+        $this->assertSame([], Storage::disk('local')->allFiles('sefaz/distribution/uploads'));
+    }
+
+    public static function uploadBatchProvider(): array
+    {
+        return [
+            'valid batch' => [false],
+            'partially rejected batch' => [true],
+        ];
     }
 
     private function fullXml(): string

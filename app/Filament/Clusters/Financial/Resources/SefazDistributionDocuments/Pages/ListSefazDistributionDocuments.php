@@ -10,9 +10,9 @@ use Filament\Facades\Filament;
 use Filament\Forms\Components\FileUpload;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
-use Filament\Support\Exceptions\Halt;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
+use Throwable;
 
 class ListSefazDistributionDocuments extends ListRecords
 {
@@ -26,10 +26,12 @@ class ListSefazDistributionDocuments extends ListRecords
             Action::make('uploadXml')
                 ->label('Upload XML')
                 ->icon('heroicon-o-arrow-up-tray')
-                ->modalHeading('Registrar XML na inbox de DF-e')
+                ->modalHeading('Registrar XMLs na inbox de DF-e')
                 ->form([
                     FileUpload::make('xml_file')
-                        ->label('Arquivo XML')
+                        ->label('Arquivos XML')
+                        ->multiple()
+                        ->storeFileNamesIn('xml_file_names')
                         ->acceptedFileTypes(['application/xml', 'text/xml', 'text/plain'])
                         ->disk('local')
                         ->directory('sefaz/distribution/uploads')
@@ -37,37 +39,52 @@ class ListSefazDistributionDocuments extends ListRecords
                         ->required(),
                 ])
                 ->action(function (array $data): void {
-                    $path = $data['xml_file'] ?? null;
-
-                    if (! is_string($path) || ! Storage::disk('local')->exists($path)) {
-                        throw new \RuntimeException('O arquivo XML enviado não foi encontrado no storage temporário.');
-                    }
-
-                    $xml = Storage::disk('local')->get($path);
                     $company = Filament::getTenant();
 
                     if (! $company) {
                         throw new \RuntimeException('Não foi possível identificar a empresa ativa para registrar o XML.');
                     }
 
-                    try {
-                        $record = app(SefazUploadedXmlService::class)->register($company, $xml, basename($path));
-                    } catch (InvalidArgumentException $exception) {
-                        Notification::make()
-                            ->title('XML não registrado')
-                            ->body($exception->getMessage())
-                            ->danger()
-                            ->send();
+                    $registered = 0;
+                    $errors = [];
 
-                        throw new Halt;
+                    foreach ($data['xml_file'] ?? [] as $path) {
+                        $filename = $data['xml_file_names'][$path] ?? basename($path);
+
+                        try {
+                            if (! Storage::disk('local')->exists($path)) {
+                                throw new InvalidArgumentException('O arquivo XML enviado não foi encontrado no storage temporário.');
+                            }
+
+                            $xml = Storage::disk('local')->get($path);
+                            app(SefazUploadedXmlService::class)->register($company, $xml, $filename);
+                            $registered++;
+                        } catch (InvalidArgumentException $exception) {
+                            $errors[] = $filename.': '.$exception->getMessage();
+                        } catch (Throwable $exception) {
+                            report($exception);
+                            $errors[] = $filename.': Não foi possível registrar o XML. Tente novamente.';
+                        } finally {
+                            Storage::disk('local')->delete($path);
+                        }
                     }
-                    Storage::disk('local')->delete($path);
 
-                    Notification::make()
-                        ->title('XML registrado')
-                        ->body("O XML foi registrado no DF-e detectado {$record->document_number}/{$record->document_series}.")
-                        ->success()
-                        ->send();
+                    $notification = Notification::make()
+                        ->title('Upload de XMLs concluído')
+                        ->body(implode("\n", [
+                            "XMLs registrados: {$registered}. Arquivos não registrados: ".count($errors).'.',
+                            ...$errors,
+                        ]));
+
+                    if ($errors === []) {
+                        $notification->success();
+                    } elseif ($registered > 0) {
+                        $notification->warning()->persistent();
+                    } else {
+                        $notification->danger()->persistent();
+                    }
+
+                    $notification->send();
                 }),
         ];
     }
