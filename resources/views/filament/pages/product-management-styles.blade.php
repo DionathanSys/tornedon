@@ -1,5 +1,17 @@
 <style>
     .pm-workspace { display: grid; gap: 1.25rem; align-items: start; }
+    .pm-indicators { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .65rem; margin: .65rem 0; }
+    .pm-indicator { text-align: left; padding: .8rem 1rem; border: 1px solid #e5e7eb; border-radius: .7rem; background: white; }
+    .pm-indicator strong { display: block; font-size: 1.4rem; }
+    .pm-indicator span { display: block; font-size: .75rem; margin-top: .15rem; }
+    .pm-indicator:hover, .pm-indicator-active { border-color: #0284c7; background: #f0f9ff; }
+    .pm-indicator-danger strong { color: #dc2626; }
+    .pm-clear-attention { text-decoration: underline; margin-left: .35rem; }
+    .pm-alerts { display: flex; flex-wrap: wrap; gap: .35rem; margin: .65rem 0; }
+    .pm-alert { padding: .2rem .45rem; border-radius: .35rem; background: #fffbeb; color: #92400e; font-size: .7rem; }
+    .pm-alert-danger { background: #fef2f2; color: #b91c1c; }
+    .pm-alert-success { background: #ecfdf5; color: #047857; }
+    .pm-apply-pricing { margin-top: .8rem; }
     .pm-catalog, .pm-detail { min-width: 0; }
     .pm-detail { scroll-margin-top: 5rem; }
     .pm-panel { background: white; border: 1px solid #e5e7eb; border-radius: .8rem; overflow: hidden; }
@@ -40,6 +52,11 @@
     .pm-negative { color: #dc2626 !important; }
     .pm-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .dark .pm-panel { background: #18181b; border-color: #3f3f46; }
+    .dark .pm-indicator { background: #18181b; border-color: #3f3f46; }
+    .dark .pm-indicator:hover, .dark .pm-indicator-active { background: #082f49; border-color: #0284c7; }
+    .dark .pm-alert { background: #451a03; color: #fde68a; }
+    .dark .pm-alert-danger { background: #450a0a; color: #fca5a5; }
+    .dark .pm-alert-success { background: #022c22; color: #6ee7b7; }
     .dark .pm-header, .dark .pm-tag, .dark .pm-simulation-result { background: #27272a; }
     .dark .pm-section { border-color: #3f3f46; }
     .dark .pm-header p, .dark .pm-eyebrow, .dark .pm-note, .dark .pm-metrics span, .dark .pm-definition-list dt, .dark .pm-simulation-result span, .dark .pm-empty p, .dark .pm-movement-list div > span, .dark .pm-movement-list p { color: #a1a1aa; }

@@ -4,7 +4,7 @@
 
 - **Configurações → Preferências → Impostos e despesas estimados de venda**: regras padrão da empresa.
 - **Estoque → Produtos → Custos e preços**: método, percentual, preço mínimo e simulação; opcionalmente personalizar impostos/despesas para o produto.
-- **Estoque → Gestão de produtos**: catálogo pesquisável com filtros e painel lateral de custos, estoque, vendas e simulação de preços, sem abrir o cadastro. A simulação não salva alterações. No celular, o painel aparece abaixo da lista e a seleção leva aos detalhes.
+- **Estoque → Gestão de produtos**: catálogo pesquisável com preço, margem, alertas e painel lateral de custos, estoque, vendas e precificação, sem abrir o cadastro. Os cartões de atenção filtram a lista e podem ser combinados com a busca e os demais filtros. No celular, o painel aparece abaixo da lista e a seleção leva aos detalhes.
 - **Nota de entrada → Confirmar → Custo de aquisição para o estoque**: composição e rateio antes de movimentar o estoque.
 - **Nota de entrada confirmada → Adicionar custo à entrada**: complemento recebido posteriormente, por item da entrada.
 - **Relatórios financeiros → Lucro por Produto**: lucro bruto, contribuição estimada, evolução mensal, ABC por faturamento e exportação PDF/CSV.
@@ -28,6 +28,21 @@ Preço por margem   = custo / (1 - t - d - margem)
 ```
 
 A margem é a contribuição dividida pelo total ao cliente. O acréscimo representa o ganho desejado sobre o custo, depois de cobrir os percentuais configurados. Sem impostos e despesas, o cálculo antigo é preservado: custo de R$ 100 com acréscimo de 30% resulta em R$ 130. Uma margem de 30% resulta em aproximadamente R$ 142,86.
+
+### Indicadores e aplicação pela gestão
+
+Os cartões mostram os totais gerais dos produtos acessíveis ao usuário: sem custo médio, abaixo da meta, preço com prejuízo estimado, estoque baixo, sem giro em 90 dias e revisão pelo último custo. As margens da lista usam o custo médio atual e as despesas configuradas. A comparação com a meta respeita o método do produto: margem sobre a venda ou acréscimo sobre o custo.
+
+“Revisar pelo último custo” significa que o último custo supera o médio e o preço não atende à meta nessa referência. Não pressupõe que houve uma alteração de preço ou compra em uma data específica. “Sem giro” considera apenas requisições encerradas/faturadas nos últimos 90 dias, dentro das permissões de consulta de vendas do usuário; esse indicador exige acesso a relatórios e requisições. Os cartões podem se sobrepor, e incluem produtos ativos e inativos conforme o catálogo acessível; os filtros da tabela refinam o recorte escolhido.
+
+No painel lateral, o simulador permite escolher **custo médio** ou **último custo**, ver a composição dos impostos e despesas, o preço de equilíbrio estimado, o preço para atingir a meta (respeitando o mínimo) e o desconto possível até a meta. Um último custo ausente não é substituído silenciosamente pela média.
+
+O botão **Aplicar precificação** exige permissão de alteração daquele produto. Na prévia, escolher explicitamente:
+
+- **Preço fixo:** grava o preço sugerido ou o valor testado manualmente; não permite preço abaixo do mínimo.
+- **Preço automático:** grava método, percentual e referência de custo. O preço será recalculado pelas regras vigentes nas próximas vendas. Um preço testado manualmente não é salvo nesse modo.
+
+Informar o motivo da alteração. A operação registra autor, data, valores anteriores/novos, referência de custo e alíquotas no histórico de gestão. Se custos, alíquotas ou configuração de preço mudarem após abrir a prévia, será necessário fechá-la e simular novamente. A aplicação é transacional e revalida as permissões; não modifica vendas antigas. Simular ou cancelar a prévia não grava alterações.
 
 Taxas, comissões e outras despesas percentuais incidem sobre o total após descontos. Comissão positiva no item da requisição substitui a comissão padrão; não é somada a ela.
 

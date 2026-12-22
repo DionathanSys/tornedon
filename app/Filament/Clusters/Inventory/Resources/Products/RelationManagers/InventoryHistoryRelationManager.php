@@ -37,7 +37,8 @@ class InventoryHistoryRelationManager extends InventoryRelationManager
                 Action::make('details')->label('Detalhes')->modalSubmitAction(false)->schema([
                     TextEntry::make('changes')->label('Valores anteriores e novos')->state(function ($record): string {
                         $labels = ['average_cost' => 'Custo médio', 'last_cost' => 'Último custo', 'allow_negative' => 'Permite negativo',
-                            'quantity_minimum' => 'Estoque mínimo', 'quantity_maximum' => 'Estoque máximo', 'profit_margin' => 'Acréscimo (%)',
+                            'quantity_minimum' => 'Estoque mínimo', 'quantity_maximum' => 'Estoque máximo', 'profit_margin' => 'Percentual desejado (%)',
+                            'pricing_method' => 'Método de precificação', 'pricing_settings' => 'Impostos e despesas estimados',
                             'origin_sale_price' => 'Método de preço', 'min_sale_price' => 'Preço mínimo', 'sale_price_value' => 'Preço fixo', 'has_stock_control' => 'Controla estoque'];
 
                         return collect($record->diff ?? [])->map(fn ($change, $field) => ($labels[$field] ?? $field).': '.json_encode($change['before'], JSON_UNESCAPED_UNICODE).' → '.json_encode($change['after'], JSON_UNESCAPED_UNICODE))->implode("\n");

@@ -10,12 +10,18 @@ use App\Models\Product;
 use App\Models\RequisitionItem;
 use App\Models\StockMovement;
 use App\Services\Access\UserAccessService;
+use App\Services\Product\ProductManagementPricingService;
 use App\Services\Product\ProductPricingService;
 use App\Services\Product\ProductSalePriceService;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
+use Filament\Infolists\Components\TextEntry;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -23,8 +29,6 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use UnitEnum;
@@ -57,6 +61,21 @@ class ProductManagement extends Page implements HasTable
 
     public string $simulationPrice = '';
 
+    public string $simulationBasis = 'average';
+
+    public string $attention = 'all';
+
+    #[Locked]
+    public ?array $pricingReview = null;
+
+    private array $metricsCache = [];
+
+    public const ATTENTION_LABELS = [
+        'all' => 'Todos os produtos', 'missing_cost' => 'Sem custo', 'below_target' => 'Abaixo da meta',
+        'loss' => 'Preço com prejuízo', 'low_stock' => 'Estoque baixo', 'no_sales' => 'Sem giro em 90 dias',
+        'cost_rise' => 'Revisar pelo último custo',
+    ];
+
     protected static function rolePageAllowed(): bool
     {
         $user = Filament::auth()->user();
@@ -67,16 +86,24 @@ class ProductManagement extends Page implements HasTable
 
     private function productsQuery(): Builder
     {
-        return Product::query()->where('company_id', Filament::getTenant()?->id)
+        $query = Product::query()->where('company_id', Filament::getTenant()?->id)
             ->with([
                 'stock' => fn ($query) => $query->where('company_id', Filament::getTenant()?->id),
                 'category' => fn ($query) => $query->where('company_id', Filament::getTenant()?->id),
             ]);
+        if ($this->canSeeSales()) {
+            $query->withExists(['requisitionItems as has_recent_sales' => fn (Builder $items) => $items->whereHas('requisition', fn (Builder $sales) => $sales
+                ->where('company_id', Filament::getTenant()?->id)->whereIn('status', [Status::CLOSED->value, Status::INVOICED->value])
+                ->whereDate('sale_date', '>=', today()->subDays(89))->whereDate('sale_date', '<=', today()))]);
+        }
+
+        return $query;
     }
 
     public function table(Table $table): Table
     {
-        return $table->query(fn () => $this->productsQuery())
+        return $table->query($this->productsQuery())
+            ->modifyQueryUsing(fn (Builder $query) => $this->attention === 'all' ? $query : $query->whereIntegerInRaw('products.id', $this->indicators['ids'][$this->attention] ?? []))
             ->heading('Catálogo de produtos')->description('Selecione uma linha para consultar o produto no painel lateral.')
             ->columns([
                 TextColumn::make('product_code')->label('Código')->searchable()->sortable(),
@@ -85,7 +112,13 @@ class ProductManagement extends Page implements HasTable
                 TextColumn::make('stock.quantity_available')->label('Disponível')
                     ->formatStateUsing(fn ($state, Product $record): string => $record->has_stock_control ? $this->decimal((float) $state, 3).' '.$record->unit->value : 'Sem controle')->placeholder('Sem estoque'),
                 TextColumn::make('stock.average_cost')->label('Custo médio')->money('BRL', decimalPlaces: 4)->placeholder('Sem custo'),
-                TextColumn::make('is_active')->label('Situação')->badge()->formatStateUsing(fn (bool $state): string => $state ? 'Ativo' : 'Inativo')->color(fn (bool $state): string => $state ? 'success' : 'gray'),
+                TextColumn::make('current_price')->label('Preço de venda')->state(fn (Product $record) => $this->metrics($record)['price'])->money('BRL')->placeholder('Livre / revisar'),
+                TextColumn::make('current_margin')->label('Margem (%)')->state(fn (Product $record) => $this->metrics($record)['analysis']['margin'] ?? null)
+                    ->numeric(decimalPlaces: 2)->badge()->placeholder('Sem base')
+                    ->color(fn (Product $record): string => $this->metrics($record)['loss'] ? 'danger' : ($this->metrics($record)['below_target'] ? 'warning' : 'success')),
+                TextColumn::make('pricing_alerts')->label('Atenção')->state(fn (Product $record) => $this->alertLabels($record))->badge()
+                    ->color(fn ($state): string => $state === 'Preço com prejuízo' ? 'danger' : ($state === 'Dentro da meta' ? 'success' : 'warning'))->wrap(),
+                TextColumn::make('is_active')->label('Situação')->badge()->formatStateUsing(fn (bool $state): string => $state ? 'Ativo' : 'Inativo')->color(fn (bool $state): string => $state ? 'success' : 'gray')->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
                 TernaryFilter::make('is_active')->label('Ativo')->native(false),
@@ -115,6 +148,8 @@ class ProductManagement extends Page implements HasTable
         $this->simulationMethod = $product->pricing_method ?? 'markup';
         $this->simulationPercent = (string) ($product->profit_margin ?? 0);
         $this->simulationPrice = '';
+        $this->simulationBasis = $product->origin_sale_price?->value === 'calculated_ii' ? 'last' : 'average';
+        $this->pricingReview = null;
         unset($this->details);
         $this->dispatch('product-management-selected');
     }
@@ -135,6 +170,124 @@ class ProductManagement extends Page implements HasTable
     public function updatedSimulationPercent(): void
     {
         $this->simulationPrice = '';
+    }
+
+    public function updatedSimulationBasis(): void
+    {
+        $this->simulationPrice = '';
+    }
+
+    private function canSeeSales(): bool
+    {
+        return $this->allows('reports.view') && $this->allows('requisitions.view');
+    }
+
+    public function setAttention(string $attention): void
+    {
+        abort_unless(array_key_exists($attention, self::ATTENTION_LABELS), 422);
+        abort_if($attention === 'no_sales' && ! $this->canSeeSales(), 403);
+        $this->attention = $attention;
+        $this->resetPage();
+    }
+
+    public function getIndicatorsProperty(): array
+    {
+        $ids = array_fill_keys(array_keys(self::ATTENTION_LABELS), []);
+        $counts = array_fill_keys(array_keys(self::ATTENTION_LABELS), 0);
+        $salesVisible = $this->canSeeSales();
+        foreach ($this->productsQuery()->lazyById(250) as $product) {
+            $metrics = app(ProductManagementPricingService::class)->metrics($product);
+            $metrics['no_sales'] = $salesVisible && ! $product->has_recent_sales;
+            $counts['all']++;
+            foreach ($ids as $flag => $unused) {
+                if ($flag !== 'all' && ($metrics[$flag] ?? false)) {
+                    $ids[$flag][] = $product->id;
+                    $counts[$flag]++;
+                }
+            }
+        }
+
+        return ['counts' => $counts, 'ids' => $ids, 'sales_visible' => $salesVisible];
+    }
+
+    private function metrics(Product $product): array
+    {
+        return $this->metricsCache[$product->id] ??= [
+            ...app(ProductManagementPricingService::class)->metrics($product),
+            'no_sales' => $product->getAttribute('has_recent_sales') !== null && ! $product->has_recent_sales,
+        ];
+    }
+
+    private function alertLabels(Product $product): array
+    {
+        $metrics = $this->metrics($product);
+        $labels = [];
+        foreach (self::ATTENTION_LABELS as $flag => $label) {
+            if ($flag !== 'all' && ($metrics[$flag] ?? false)) {
+                $labels[] = $label;
+            }
+        }
+        if ($metrics['invalid_pricing']) {
+            $labels[] = 'Revisar regra de preço';
+        }
+        if ($metrics['invalid_target']) {
+            $labels[] = 'Revisar meta e despesas';
+        }
+
+        return $labels ?: ($metrics['analysis'] ? ['Dentro da meta'] : ['Sem preço para análise']);
+    }
+
+    public function applyPricingAction(): Action
+    {
+        return Action::make('applyPricing')->label('Aplicar precificação')->icon('heroicon-o-check-circle')
+            ->visible(fn (): bool => $this->details !== null && $this->details['edit_url'] !== null && ! isset($this->details['simulation']['error']))
+            ->modalHeading('Aplicar precificação ao produto')->modalSubmitActionLabel('Salvar precificação')
+            ->modalDescription('Escolha como o preço será usado nas próximas vendas. O modo automático acompanha o custo escolhido e as alíquotas vigentes.')
+            ->fillForm(function (): array {
+                $product = $this->productsQuery()->findOrFail($this->selectedProductId);
+                $this->pricingReview = app(ProductManagementPricingService::class)->review($product, $this->simulationInput(), Filament::auth()->user(), Filament::getTenant());
+
+                return ['mode' => null, 'reason' => null];
+            })
+            ->schema([
+                TextEntry::make('current_pricing')->label('Configuração atual')->state(fn (): string => ($this->pricingReview['old_origin'] ?? '').' — '.($this->pricingReview['old_price'] !== null ? $this->money($this->pricingReview['old_price']) : 'Preço livre / não calculável')),
+                Select::make('mode')->label('Como salvar o preço')->options(['fixed' => 'Preço fixo: salvar o preço sugerido ou testado', 'automatic' => 'Preço automático: recalcular pelo percentual e custo escolhido'])->native(false)->required()->live(),
+                TextEntry::make('new_pricing')->label('Prévia da alteração')->state(function (Get $get): string {
+                    if (! $get('mode')) {
+                        return 'Escolha preço fixo ou automático para revisar o novo preço.';
+                    }
+                    $review = $this->pricingReview;
+                    $simulation = $review['simulation'];
+                    $basis = $review['input']['basis'] === 'last' ? 'último custo' : 'custo médio';
+                    $new = $get('mode') === 'fixed' ? $simulation['price'] : $simulation['suggested'];
+
+                    return $review['product_name'].' | '.$this->money($review['old_price']).' → '.$this->money($new)
+                        .' | Referência: '.$basis.' de '.$this->money($simulation['cost'], 4)
+                        .' | '.($review['input']['method'] === 'margin' ? 'Margem desejada' : 'Acréscimo').': '.$review['input']['percent'].'%'
+                        .($get('mode') === 'automatic' && filled($review['input']['price'] ?? null) ? ' — O preço testado manualmente não é salvo no modo automático.' : '');
+                }),
+                Textarea::make('reason')->label('Motivo da alteração')->required()->maxLength(500),
+            ])->action(function (array $data): void {
+                abort_unless($this->pricingReview && $this->pricingReview['product_id'] === $this->selectedProductId, 422);
+                try {
+                    $product = app(ProductManagementPricingService::class)->apply($this->pricingReview, $data, Filament::auth()->user(), Filament::getTenant());
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages([
+                        $this->getMountedActionSchema()->getStatePath().'.mode' => collect($exception->errors())->flatten()->all(),
+                    ]);
+                }
+                $this->metricsCache = [];
+                unset($this->details, $this->indicators);
+                $changed = $product->wasChanged(ProductManagementPricingService::FIELDS);
+                $this->selectProduct($product->id);
+                Notification::make()->success()->title($changed ? 'Precificação aplicada' : 'Precificação já está atualizada')
+                    ->body($changed ? 'O preço foi atualizado e a alteração foi registrada no histórico.' : 'A configuração escolhida já corresponde à precificação atual.')->send();
+            });
+    }
+
+    private function simulationInput(): array
+    {
+        return ['method' => $this->simulationMethod, 'percent' => $this->simulationPercent, 'price' => $this->simulationPrice, 'basis' => $this->simulationBasis];
     }
 
     public function allows(string $permission): bool
@@ -162,41 +315,22 @@ class ProductManagement extends Page implements HasTable
         return [
             'product' => $product, 'price' => $price, 'analysis' => $analysis, 'settings' => $settings,
             'stock_status' => $stockStatus,
+            'alerts' => $this->alertLabels($product),
+            'history' => $product->inventoryHistory()->where('company_id', $product->company_id)->where('event', 'product.pricing.updated')->latest('occurred_at')->latest('id')->limit(5)->get(),
             'edit_url' => ProductResource::canEdit($product) ? ProductResource::getUrl('edit', ['record' => $product]) : null,
             'movements' => $this->allows('stock_movements.view') ? StockMovement::query()->where('company_id', $product->company_id)->where('product_id', $product->id)->latest('created_at')->latest('id')->limit(6)->get() : null,
-            'sales' => $this->allows('reports.view') && $this->allows('requisitions.view') ? $this->salesSummary($product) : null,
-            'simulation' => $this->simulation($product, $settings),
+            'sales' => $this->canSeeSales() ? $this->salesSummary($product) : null,
+            'simulation' => $this->simulation($product),
         ];
     }
 
-    private function simulation(Product $product, array $settings): array
+    private function simulation(Product $product): array
     {
-        $cost = (float) $product->stock?->average_cost;
-        if ($cost <= 0) {
-            return ['error' => 'Registre o custo médio para simular a rentabilidade.'];
-        }
-        $validator = Validator::make([
-            'method' => $this->simulationMethod, 'percent' => $this->simulationPercent, 'price' => $this->simulationPrice,
-        ], [
-            'method' => ['required', Rule::in(['markup', 'margin'])],
-            'percent' => ['required', 'numeric', 'between:0,100'],
-            'price' => ['nullable', 'numeric', 'min:0'],
-        ]);
-        if ($validator->fails()) {
-            return ['error' => 'Informe um percentual de 0 a 100 e um preço válido.'];
-        }
-        $pricing = app(ProductPricingService::class);
         try {
-            $suggested = max((float) $product->min_sale_price, $pricing->suggest($cost, (float) $this->simulationPercent, $this->simulationMethod, $settings));
+            return app(ProductManagementPricingService::class)->simulate($product, $this->simulationInput());
         } catch (ValidationException $exception) {
-            return ['error' => collect($exception->errors())->flatten()->implode(' ')];
+            return ['error' => 'Informe um percentual e preço válidos. '.collect($exception->errors())->flatten()->implode(' ')];
         }
-
-        return [
-            'suggested' => $suggested,
-            'below_minimum' => $this->simulationPrice !== '' && (float) $this->simulationPrice < (float) $product->min_sale_price,
-            ...$pricing->analyze($this->simulationPrice === '' ? $suggested : (float) $this->simulationPrice, $cost, $settings),
-        ];
     }
 
     private function salesSummary(Product $product): array
