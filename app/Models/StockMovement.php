@@ -13,6 +13,9 @@ class StockMovement extends Model
     protected static function booted(): void
     {
         $protect = function (self $movement): void {
+            if (in_array($movement->getRawOriginal('source_type'), ['purchase_receipt', 'purchase_receipt_item'], true)) {
+                throw new \LogicException('Movimento de recebimento não pode ser alterado ou excluído. Utilize o cancelamento rastreado do recebimento.');
+            }
             if (isset($movement->getOriginal('additional_info')['acquisition_cost']) && $movement->isDirty([
                 'company_id', 'product_id', 'product_stock_id', 'type', 'quantity', 'base_quantity', 'operational_quantity',
                 'operational_unit', 'base_unit', 'conversion_factor_snapshot', 'unit_price', 'additional_info', 'source_type', 'source_id',

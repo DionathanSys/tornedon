@@ -1,0 +1,56 @@
+<?php
+
+namespace App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\Pages;
+
+use App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\PurchaseReceiptResource;
+use App\Services\PurchaseReceipt\PurchaseReceiptService;
+use Filament\Actions\Action;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
+use Filament\Resources\Pages\EditRecord;
+use Illuminate\Database\Eloquent\Model;
+
+class EditPurchaseReceipt extends EditRecord
+{
+    protected static string $resource = PurchaseReceiptResource::class;
+
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        $data['items'] = $this->getRecord()->items->map(fn ($item) => $item->only(['product_id', 'operational_unit', 'quantity', 'unit_price']))->all();
+
+        return $data;
+    }
+
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        return app(PurchaseReceiptService::class)->save($data, Filament::auth()->user(), Filament::getTenant(), $record);
+    }
+
+    protected function getFormActions(): array
+    {
+        return $this->getRecord()->status === 'draft' ? parent::getFormActions() : [];
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('confirmReceipt')->label('Confirmar recebimento')->color('success')->requiresConfirmation()
+                ->modalDescription('Os itens salvos entrarão no estoque imediatamente. Nenhuma conta a pagar será gerada.')
+                ->visible(fn () => $this->getRecord()->status === 'draft' && app(PurchaseReceiptService::class)->allows(Filament::auth()->user(), Filament::getTenant(), 'purchase_receipts.approve', $this->getRecord()))
+                ->action(function (): void {
+                    app(PurchaseReceiptService::class)->confirm($this->getRecord(), Filament::auth()->user(), Filament::getTenant());
+                    $this->refreshFormData(['status', 'confirmed_at']);
+                    Notification::make()->success()->title('Estoque liberado. Recebimento aguardando NF.')->send();
+                }),
+            Action::make('cancelReceipt')->label('Cancelar recebimento')->color('danger')->requiresConfirmation()
+                ->visible(fn () => in_array($this->getRecord()->status, ['draft', 'pending'], true) && app(PurchaseReceiptService::class)->allows(Filament::auth()->user(), Filament::getTenant(), 'purchase_receipts.cancel', $this->getRecord()))
+                ->schema([Textarea::make('reason')->label('Motivo')->required()->maxLength(500)])
+                ->action(function (array $data): void {
+                    app(PurchaseReceiptService::class)->cancel($this->getRecord(), $data['reason'], Filament::auth()->user(), Filament::getTenant());
+                    $this->refreshFormData(['status', 'canceled_at']);
+                    Notification::make()->success()->title('Recebimento cancelado')->send();
+                }),
+        ];
+    }
+}

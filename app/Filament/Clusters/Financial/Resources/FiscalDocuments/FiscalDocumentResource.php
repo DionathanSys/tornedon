@@ -6,6 +6,7 @@ use App\Enum\FiscalDocument\OperationType;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Pages\CreateFiscalDocument;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Pages\EditFiscalDocument;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Pages\ListFiscalDocuments;
+use App\Filament\Clusters\Financial\Resources\FiscalDocuments\RelationManagers\ReceiptAllocationsRelationManager;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Schemas\FiscalDocumentForm;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Tables\FiscalDocumentsTable;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Widgets\FiscalDocumentsStatsOverview;
@@ -73,5 +74,10 @@ class FiscalDocumentResource extends Resource
         return [
             FiscalDocumentsStatsOverview::class,
         ];
+    }
+
+    public static function getRelations(): array
+    {
+        return [ReceiptAllocationsRelationManager::class];
     }
 }

@@ -22,6 +22,11 @@ class FiscalDocument extends Model
 {
     use HasAttachments;
 
+    public function receiptAllocations(): HasMany
+    {
+        return $this->hasMany(PurchaseReceiptAllocation::class);
+    }
+
     protected static function booted(): void
     {
         static::deleting(function (self $fiscalDocument): void {

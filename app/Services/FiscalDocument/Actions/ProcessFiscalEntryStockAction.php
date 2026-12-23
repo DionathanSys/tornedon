@@ -7,6 +7,7 @@ use App\Models\FiscalDocument;
 use App\Models\ProductStock;
 use App\Services\FiscalDocument\AcquisitionCostService;
 use App\Services\Product\ProductUnitConversionService;
+use App\Services\PurchaseReceipt\PurchaseReceiptFiscalService;
 use App\Services\StockMovement\StockMovementService;
 use Illuminate\Support\Facades\Log;
 
@@ -22,6 +23,10 @@ class ProcessFiscalEntryStockAction
     public function execute(FiscalDocument $document, int $userId): array
     {
         if ($document->isOperationalHistory()) {
+            return ['stock_movements' => 0, 'errors' => []];
+        }
+
+        if (app(PurchaseReceiptFiscalService::class)->process($document, $userId)) {
             return ['stock_movements' => 0, 'errors' => []];
         }
 

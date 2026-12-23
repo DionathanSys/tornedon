@@ -10,6 +10,7 @@ use App\Models\FinancialAccount;
 use App\Models\FiscalDocument;
 use App\Models\Invoice;
 use App\Models\ProductionOrder;
+use App\Models\PurchaseReceipt;
 use App\Models\Quote;
 use App\Models\Requisition;
 use App\Models\ServiceOrder;
@@ -38,6 +39,7 @@ class CompanyOperationalResetService
         'company_card_transactions', 'company_card_statements', 'company_card_statement_items',
         'company_card_statement_payments', 'purchase_closings', 'purchase_closing_fiscal_documents',
         'purchase_return_credits', 'purchase_return_credit_usages', 'stock_movements', 'acquisition_cost_adjustments',
+        'purchase_receipts', 'purchase_receipt_items', 'purchase_receipt_allocations',
         'temporary_service_order_migration_links', 'temporary_service_order_item_migration_links',
     ];
 
@@ -306,7 +308,7 @@ class CompanyOperationalResetService
             $model = collect([ServiceOrder::class, Invoice::class,
                 Quote::class, Requisition::class, ProductionOrder::class,
                 CashMovement::class, AccountPayable::class, AccountReceivable::class,
-                FiscalDocument::class])->first(fn ($class) => (new $class)->getTable() === $table);
+                FiscalDocument::class, PurchaseReceipt::class])->first(fn ($class) => (new $class)->getTable() === $table);
             if ($model) {
                 $types = array_unique([$model, (new $model)->getMorphClass()]);
                 foreach (['attachments' => 'attachable', 'media' => 'model'] as $morphTable => $prefix) {

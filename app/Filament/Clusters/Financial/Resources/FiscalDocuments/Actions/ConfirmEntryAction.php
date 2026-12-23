@@ -21,6 +21,7 @@ use App\Services\FiscalDocument\AcquisitionCostService;
 use App\Services\FiscalDocument\Actions\GenerateFiscalEntryCardTransactionAction;
 use App\Services\FiscalDocument\Actions\GenerateFiscalEntryPayableAction;
 use App\Services\FiscalDocument\Actions\ProcessFiscalEntryStockAction;
+use App\Services\PurchaseReceipt\PurchaseReceiptFiscalService;
 use App\Support\Financial\FiscalEntryAmount;
 use App\Support\Financial\InstallmentSchedule;
 use Carbon\Carbon;
@@ -76,6 +77,9 @@ final class ConfirmEntryAction
                             throw new RuntimeException('Esta nota já foi confirmada.');
                         }
                         abort_unless((int) $record->company_id === (int) Filament::getTenant()?->id, 403);
+                        if ($record->receiptAllocations()->exists() && ! ($data['accept_receipt_costs'] ?? false)) {
+                            throw new RuntimeException('Confira e aceite a conciliação dos custos dos recebimentos.');
+                        }
                         $costService = app(AcquisitionCostService::class);
                         $costData = $costService->validate($data['acquisition_costs'] ?? ['allocation' => 'value']);
                         $costService->preview($record, $costData);
@@ -175,12 +179,17 @@ final class ConfirmEntryAction
 
         return [
             AcquisitionCostsSchema::make($record),
+            TextEntry::make('receipt_reconciliation')->label('Conciliação dos recebimentos')
+                ->state(fn (Get $get): string => app(PurchaseReceiptFiscalService::class)->summary($record, $get('acquisition_costs')))
+                ->visible($record->receiptAllocations()->exists())->columnSpanFull(),
+            Toggle::make('accept_receipt_costs')->label('Conferi as quantidades e aceito os ajustes de custo apresentados')
+                ->accepted()->required()->visible($record->receiptAllocations()->exists())->columnSpanFull(),
             TextEntry::make('existing_payable_notice')->label('Financeiro existente')
                 ->state('O contas a pagar já vinculado será preservado. A confirmação processará a entrada de estoque sem gerar outra conta.')
                 ->visible($record->accountPayables()->exists())->columnSpanFull(),
             Toggle::make('generate_account_payable_now')
                 ->label('Gerar conta a pagar agora?')
-                ->default(false)
+                ->default($record->receiptAllocations()->exists())
                 ->visible(($canPayable || $canCard) && ! $record->accountPayables()->exists())
                 ->live()
                 ->columnSpanFull(),

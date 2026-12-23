@@ -30,6 +30,7 @@ class PermissionCatalog
             'services' => ['label' => 'Serviços', 'model' => Models\Service::class, 'owner' => 'created_by', 'assigned' => []],
             'equipments' => ['label' => 'Equipamentos', 'model' => Models\Equipment::class, 'owner' => 'created_by', 'assigned' => []],
             'stock_movements' => ['label' => 'Movimentos de estoque', 'model' => Models\StockMovement::class, 'owner' => 'created_by', 'assigned' => []],
+            'purchase_receipts' => ['label' => 'Recebimentos de compras', 'model' => Models\PurchaseReceipt::class, 'owner' => 'created_by', 'assigned' => []],
             'product_stocks' => ['label' => 'Estoque', 'model' => Models\ProductStock::class, 'owner' => 'created_by', 'assigned' => []],
             'categories' => ['label' => 'Categorias de produtos', 'model' => Models\Category::class, 'owner' => 'created_by', 'assigned' => []],
             'financial_accounts' => ['label' => 'Contas financeiras', 'model' => Models\FinancialAccount::class, 'owner' => 'created_by', 'assigned' => []],
@@ -120,6 +121,7 @@ class PermissionCatalog
             'cash_movements' => [...$basic, 'reverse'],
             'invoices' => [...$basic, 'approve', 'cancel'],
             'fiscal_documents' => [...$basic, 'approve', 'cancel', 'issue'],
+            'purchase_receipts' => ['view', 'create', 'update', 'approve', 'cancel'],
             'bank_statements' => [...$basic, 'reverse'],
         ];
         $areas = [
@@ -127,7 +129,7 @@ class PermissionCatalog
             'Vendas e atendimento' => ['bpo_sales', 'sale_templates', 'quotes', 'service_orders', 'requisitions', 'production_requests', 'production_orders', 'warranty_claims'],
             'Financeiro' => ['account_payables', 'account_receivables', 'cash_movements', 'invoices', 'financial_accounts', 'bank_statements', 'financial_categories', 'chart_accounts', 'cost_centers', 'result_centers', 'dre_models', 'card_institutions', 'company_credit_cards', 'company_card_statements', 'company_card_transactions', 'banking_events', 'purchase_closings'],
             'Fiscal' => ['fiscal_documents', 'sefaz_documents', 'fiscal_rules'],
-            'Cadastros e estoque' => ['partners', 'products', 'services', 'equipments', 'stock_movements', 'product_stocks', 'categories'],
+            'Cadastros e estoque' => ['partners', 'products', 'services', 'equipments', 'stock_movements', 'product_stocks', 'purchase_receipts', 'categories'],
             'Comunicação' => ['email_dispatches'],
         ];
         $descriptions = [
@@ -212,6 +214,8 @@ class PermissionCatalog
     {
         return [
             Models\HrReceiptSignature::class => ['receipt', Models\HrReceipt::class],
+            Models\PurchaseReceiptItem::class => ['receipt', Models\PurchaseReceipt::class],
+            Models\PurchaseReceiptAllocation::class => ['fiscalDocument', Models\FiscalDocument::class],
             Models\QuoteItem::class => ['quote', Models\Quote::class],
             Models\ServiceOrderItem::class => ['serviceOrder', Models\ServiceOrder::class],
             Models\RequisitionItem::class => ['requisition', Models\Requisition::class],

@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\FiscalDocument;
 use App\Models\Product;
 use App\Models\ProductStock;
+use App\Models\PurchaseReceiptItem;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\Access\CompanyAuthorization;
@@ -15,12 +16,22 @@ use App\Services\Access\UserAccessService;
 use App\Services\Product\ProductInventoryService;
 use App\Services\StockMovement\Actions\ApplyMovementToProductStockAction;
 use App\Services\StockMovement\Actions\CalculateStockMovementStateAction;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 class AdditionalAcquisitionCostService
 {
+    public function entries(FiscalDocument $document): Builder
+    {
+        return StockMovement::withoutGlobalScope(RoleRecordScope::class)->where('company_id', $document->company_id)->where('type', 'entry')
+            ->where(fn ($query) => $query->where(fn ($query) => $query->where('source_type', 'fiscal_document')->where('source_id', $document->id))
+                ->orWhereIn('id', PurchaseReceiptItem::withoutGlobalScope(RoleRecordScope::class)
+                    ->whereIn('id', $document->receiptAllocations()->withoutGlobalScope(RoleRecordScope::class)->whereNotNull('processed_at')->select('purchase_receipt_item_id'))
+                    ->select('stock_movement_id')));
+    }
+
     public function canAdd(User $user, Company $company, FiscalDocument $document): bool
     {
         return (int) $document->company_id === (int) $company->id && $document->confirmed && ! $document->canceled && ! $document->isOperationalHistory()
@@ -43,9 +54,7 @@ class AdditionalAcquisitionCostService
         return DB::transaction(function () use ($document, $data, $user, $company): AcquisitionCostAdjustment {
             $document = FiscalDocument::where('company_id', $company->id)->lockForUpdate()->findOrFail($document->id);
             abort_unless($this->canAdd($user, $company, $document), 403);
-            $entry = StockMovement::withoutGlobalScope(RoleRecordScope::class)->where('company_id', $company->id)
-                ->where('source_type', 'fiscal_document')->where('source_id', $document->id)->where('type', 'entry')
-                ->findOrFail($data['entry_movement_id']);
+            $entry = $this->entries($document)->findOrFail($data['entry_movement_id']);
             $product = Product::where('company_id', $company->id)->findOrFail($entry->product_id);
             app(ProductInventoryService::class)->authorize($product, $user, $company, 'products.update');
             $existing = AcquisitionCostAdjustment::where('company_id', $company->id)->where('request_key', $data['request_key'])->first();
@@ -87,7 +96,7 @@ class AdditionalAcquisitionCostService
     }
 
     /** Simula o complemento na entrada original para medir a parcela ainda retida pela média móvel. */
-    private function retainedCost(ProductStock $stock, StockMovement $entry, float $amount): array
+    public function retainedCost(ProductStock $stock, StockMovement $entry, float $amount): array
     {
         $calculator = app(CalculateStockMovementStateAction::class);
         $actual = $stock->additional_info['movement_opening_snapshot'] ?? $calculator->emptyState();
@@ -95,7 +104,7 @@ class AdditionalAcquisitionCostService
         $lastCostDelta = 0.0;
         $found = false;
         $movements = StockMovement::withoutGlobalScope(RoleRecordScope::class)->where('company_id', $stock->company_id)
-            ->where('product_stock_id', $stock->id)->orderBy('created_at')->orderBy('id')->get();
+            ->where('product_stock_id', $stock->id)->orderBy('created_at')->orderBy('id')->lockForUpdate()->get();
         foreach ($movements as $movement) {
             $previousQuantity = $actual['quantity_total'];
             $actual = $calculator->calculate($actual, $movement);
@@ -116,8 +125,8 @@ class AdditionalAcquisitionCostService
             || abs((float) $stock->average_cost - $actual['average_cost']) > 0.001) {
             throw ValidationException::withMessages(['amount' => 'Reconcilie o histórico de estoque antes de adicionar custos a esta entrada.']);
         }
-        $retained = round(max(0, $actual['quantity_total']) * max(0, $costDelta), 2);
+        $retained = round(max(0, $actual['quantity_total']) * $costDelta, 2);
 
-        return [min($amount, $retained), round($lastCostDelta, 4)];
+        return [$amount >= 0 ? min($amount, max(0, $retained)) : max($amount, min(0, $retained)), round($lastCostDelta, 4)];
     }
 }

@@ -31,6 +31,8 @@ use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentItem;
 use App\Models\Invoice;
 use App\Models\ProductionOrder;
+use App\Models\PurchaseReceipt;
+use App\Models\PurchaseReceiptItem;
 use App\Models\Quote;
 use App\Models\Requisition;
 use App\Models\RequisitionItem;
@@ -151,6 +153,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Mapa de aliases para relacionamentos polimórficos de StockMovement
         Relation::morphMap([
+            'purchase_receipt' => PurchaseReceipt::class,
+            'purchase_receipt_item' => PurchaseReceiptItem::class,
             'requisition' => Requisition::class,
             'quote' => Quote::class,
             'service_order' => ServiceOrder::class,

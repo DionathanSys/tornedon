@@ -9,6 +9,7 @@ use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Actions\AddAcquisi
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Actions\ConfirmEntryAction;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Actions\CreateServiceOrderFromEntryAction;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Actions\GeneratePurchaseReturnAction;
+use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Actions\LinkPurchaseReceiptsAction;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\FiscalDocumentResource;
 use App\Filament\Clusters\Sales\Resources\FiscalDocuments\FiscalDocumentResource as SalesFiscalDocumentResource;
 use App\Models\FiscalDocument;
@@ -32,6 +33,7 @@ class EditFiscalDocument extends EditRecord
         return [
             ActionGroup::make([
                 ConfirmEntryAction::make(),
+                LinkPurchaseReceiptsAction::make(),
                 AddAcquisitionCostAction::make(),
                 CreateServiceOrderFromEntryAction::make(),
                 GeneratePurchaseReturnAction::make(),

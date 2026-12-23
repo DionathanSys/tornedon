@@ -47,6 +47,11 @@ class Company extends Model
         return $this->hasMany(HrPerson::class);
     }
 
+    public function purchaseReceipts(): HasMany
+    {
+        return $this->hasMany(PurchaseReceipt::class);
+    }
+
     public function hrEntries(): HasMany
     {
         return $this->hasMany(HrEntry::class);
