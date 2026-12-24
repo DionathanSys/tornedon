@@ -484,6 +484,11 @@ class OperationPanelTest extends TestCase
         $actions = collect($page->instance()->getFooter()->getData()['actions']);
         $this->assertTrue($actions->firstWhere('method', 'generateSignatureLink')['more']);
         $this->assertTrue($actions->firstWhere('method', 'openSignatureCapture')['more']);
+        $this->assertNull($actions->firstWhere('method', 'openSignatureReuse'));
+
+        $order->update(['customer_signature' => 'data:image/png;base64,signature']);
+        $page->call('$refresh');
+        $actions = collect($page->instance()->getFooter()->getData()['actions']);
         $this->assertTrue($actions->firstWhere('method', 'openSignatureReuse')['more']);
     }
 
@@ -615,7 +620,7 @@ class OperationPanelTest extends TestCase
         $this->assertSame(0, $order->signatureLinks()->count());
     }
 
-    public function test_operation_reuses_signature_preserving_original_date_and_auditing_origin(): void
+    public function test_operation_reuses_signature_with_current_date_and_audits_origin(): void
     {
         $this->freezeTime();
         [$user, $company] = $this->authenticateTenant();
@@ -624,20 +629,22 @@ class OperationPanelTest extends TestCase
         $original = $source->fresh()->only(['customer_signature', 'customer_signed_at', 'customer_signed_by_name', 'customer_signature_metadata']);
         app(ServiceOrderSignatureLinkService::class)->create($order, $user->id);
 
-        Livewire::test(ServiceOrderDetail::class, ['record' => $order->id])
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])
             ->set('formData.customer_observations', 'Anotação pendente')
             ->call('openSignatureReuse')->assertSet('showReuseSignatureModal', true)
-            ->assertSee('OS #'.$source->number)
-            ->set('signatureSourceId', (string) $source->id)
-            ->assertSee('Assinatura a reutilizar')
-            ->call('reuseCustomerSignature')->assertHasNoErrors()
+            ->assertSee('OS #'.$order->number)
+            ->set('signatureTargetId', (string) $order->id)
+            ->assertSee('Assinatura a reutilizar');
+        $this->travel(5)->minutes();
+        $page->call('reuseCustomerSignature')->assertHasNoErrors()
             ->assertSet('showReuseSignatureModal', false)->assertSet('order.signature_present', true)
             ->assertSet('formData.customer_observations', 'Anotação pendente');
 
         $order->refresh();
         $this->assertSame($source->customer_signature, $order->customer_signature);
         $this->assertSame($source->customer_signed_by_name, $order->customer_signed_by_name);
-        $this->assertTrue($source->customer_signed_at->equalTo($order->customer_signed_at));
+        $this->assertSame(now()->toDateTimeString(), $order->customer_signed_at->toDateTimeString());
+        $this->assertFalse($source->customer_signed_at->equalTo($order->customer_signed_at));
         $this->assertEquals($original, $source->fresh()->only(array_keys($original)));
         $metadata = $order->customer_signature_metadata;
         $this->assertSame('operation_signature_reuse', $metadata['channel']);
@@ -651,52 +658,50 @@ class OperationPanelTest extends TestCase
         $this->assertFalse($link->isUsable());
     }
 
-    public function test_operation_requires_confirmation_before_replacing_with_reused_signature(): void
+    public function test_operation_never_overwrites_a_signed_destination(): void
     {
         [$user, $company] = $this->authenticateTenant();
         $order = $this->createServiceOrder($user, $company, 'OS-REUSE-REPLACE');
         $source = $this->createSignatureSource($user, $company, $order);
         $order->update(['customer_signature' => 'data:image/png;base64,old', 'customer_signed_by_name' => 'Anterior', 'customer_signed_at' => now()]);
 
-        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $order->id])
-            ->call('openSignatureReuse')->set('signatureSourceId', (string) $source->id)
-            ->call('reuseCustomerSignature')->assertHasErrors(['confirmReuseReplacement']);
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])->call('openSignatureReuse');
+        $this->assertNotContains($order->id, array_column($page->instance()->reusableSignatureTargets, 'id'));
+        $page->set('signatureTargetId', (string) $order->id)
+            ->call('reuseCustomerSignature')->assertHasErrors(['signatureTargetId']);
         $this->assertSame('data:image/png;base64,old', $order->fresh()->customer_signature);
-        $page->set('confirmReuseReplacement', true)->call('reuseCustomerSignature')->assertHasNoErrors();
-        $this->assertSame($source->customer_signature, $order->fresh()->customer_signature);
-        $audit = AuditEntry::query()->where('auditable_id', $order->id)->where('event', 'service_order.customer_signature_reused')->sole();
-        $this->assertSame('Anterior', $audit->diff['customer_signed_by_name']['before']);
+        $this->assertDatabaseMissing('audit_entries', ['auditable_id' => $order->id, 'event' => 'service_order.customer_signature_reused']);
     }
 
-    public static function invalidSignatureSources(): array
+    public static function invalidSignatureTargets(): array
     {
-        return [['other_customer'], ['other_company'], ['unsigned'], ['cancelled'], ['self']];
+        return [['other_customer'], ['other_company'], ['cancelled'], ['self']];
     }
 
-    #[DataProvider('invalidSignatureSources')]
-    public function test_operation_rejects_ineligible_signature_sources(string $kind): void
+    #[DataProvider('invalidSignatureTargets')]
+    public function test_operation_rejects_ineligible_signature_targets(string $kind): void
     {
         [$user, $company] = $this->authenticateTenant();
         $order = $this->createServiceOrder($user, $company, 'OS-REUSE-INVALID');
         $source = $this->createSignatureSource($user, $company, $order);
         match ($kind) {
-            'other_customer' => $source->update(['customer_id' => $this->createCustomer($user, 'Outro cliente')->id]),
-            'other_company' => $source->update(['company_id' => $this->createCompany($user, 'Outra empresa')->id]),
-            'unsigned' => $source->update(['customer_signature' => null]),
-            'cancelled' => $source->update(['status' => State::CANCELLED]),
-            'self' => $source = $order,
+            'other_customer' => $order->update(['customer_id' => $this->createCustomer($user, 'Outro cliente')->id]),
+            'other_company' => $order->update(['company_id' => $this->createCompany($user, 'Outra empresa')->id]),
+            'cancelled' => $order->update(['status' => State::CANCELLED]),
+            'self' => null,
         };
 
-        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $order->id])->call('openSignatureReuse');
-        $this->assertNotContains($source->id, array_column($page->instance()->reusableSignatures, 'id'));
-        $page->set('signatureSourceId', (string) $source->id)
-            ->call('reuseCustomerSignature')->assertHasErrors(['signatureSourceId']);
+        $targetId = $kind === 'self' ? $source->id : $order->id;
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])->call('openSignatureReuse');
+        $this->assertNotContains($targetId, array_column($page->instance()->reusableSignatureTargets, 'id'));
+        $page->set('signatureTargetId', (string) $targetId)
+            ->call('reuseCustomerSignature')->assertHasErrors(['signatureTargetId']);
         $this->assertNull($order->fresh()->customer_signature);
     }
 
     public static function signatureReuseChanges(): array
     {
-        return [['target_signature'], ['source_signature'], ['source_customer'], ['target_customer']];
+        return [['target_signature'], ['source_signature'], ['source_unsigned'], ['source_customer'], ['target_customer'], ['target_cancelled']];
     }
 
     #[DataProvider('signatureReuseChanges')]
@@ -705,17 +710,45 @@ class OperationPanelTest extends TestCase
         [$user, $company] = $this->authenticateTenant();
         $order = $this->createServiceOrder($user, $company, 'OS-REUSE-RACE');
         $source = $this->createSignatureSource($user, $company, $order);
-        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $order->id])
-            ->call('openSignatureReuse')->set('signatureSourceId', (string) $source->id);
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])
+            ->call('openSignatureReuse')->set('signatureTargetId', (string) $order->id);
         $changedSignature = 'data:image/png;base64,changed';
         match ($change) {
             'target_signature' => $order->update(['customer_signature' => $changedSignature]),
             'source_signature' => $source->update(['customer_signature' => $changedSignature]),
+            'source_unsigned' => $source->update(['customer_signature' => null]),
             'source_customer' => $source->update(['customer_id' => $this->createCustomer($user, 'Outro')->id]),
             'target_customer' => $order->update(['customer_id' => $this->createCustomer($user, 'Outro')->id]),
+            'target_cancelled' => $order->update(['status' => State::CANCELLED]),
         };
-        $page->call('reuseCustomerSignature')->assertHasErrors(['signatureSourceId']);
+        $page->call('reuseCustomerSignature')->assertHasErrors(['signatureTargetId']);
         $this->assertSame($change === 'target_signature' ? $changedSignature : null, $order->fresh()->customer_signature);
+    }
+
+    public function test_operation_searches_unsigned_destinations_by_number(): void
+    {
+        [$user, $company] = $this->authenticateTenant();
+        $first = $this->createServiceOrder($user, $company, 'OS-12345');
+        $source = $this->createSignatureSource($user, $company, $first);
+        $second = $this->createServiceOrder($user, $company, 'OS-67890');
+        $second->update(['customer_id' => $first->customer_id, 'customer_signature' => '']);
+        $foreign = $this->createServiceOrder($user, $company, 'OS-12345-OUTRO');
+
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])->call('openSignatureReuse')
+            ->assertSee('Pesquisar pelo número da ordem')->assertSee($first->number)->assertSee($second->number)
+            ->assertDontSee($foreign->number)
+            ->set('signatureTargetId', (string) $second->id)
+            ->set('signatureTargetSearch', ' 12345 ')->assertSet('signatureTargetId', null)
+            ->assertSee($first->number)->assertDontSee($second->number)->assertDontSee($foreign->number)
+            ->set('signatureTargetSearch', 'INEXISTENTE')->assertSee('Nenhuma ordem sem assinatura encontrada');
+        $page->call('reuseCustomerSignature')->assertHasErrors(['signatureTargetId']);
+    }
+
+    public function test_unsigned_orders_cannot_start_signature_reuse(): void
+    {
+        [$user, $company] = $this->authenticateTenant();
+        $order = $this->createServiceOrder($user, $company, 'OS-SEM-ASSINATURA');
+        Livewire::test(ServiceOrderDetail::class, ['record' => $order->id])->call('openSignatureReuse')->assertForbidden();
     }
 
     private function createSignatureSource(User $user, Company $company, ServiceOrder $target): ServiceOrder
