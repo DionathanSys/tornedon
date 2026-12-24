@@ -16,9 +16,13 @@ use Filament\Facades\Filament;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\WithPagination;
 use Mary\Traits\Toast;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ServiceOrderQueue extends OperationPage
 {
@@ -65,6 +69,86 @@ class ServiceOrderQueue extends OperationPage
 
     #[Locked]
     public string $selectedOrderNumber = '';
+
+    public bool $showPdfModal = false;
+
+    public bool $includeServicePhotos = false;
+
+    #[Locked]
+    public ?int $pdfOrderId = null;
+
+    #[Locked]
+    public string $pdfAction = '';
+
+    #[Locked]
+    public ?string $pdfPreviewUrl = null;
+
+    public function openServiceOrderPdf(string $action, int $orderId): void
+    {
+        abort_unless(in_array($action, ['preview', 'download'], true), 403);
+        $order = $this->tenantOrder($orderId);
+        abort_unless($order, 404);
+        abort_if($action === 'download' && ! in_array($order->status, [State::CLOSED, State::INVOICED], true), 403);
+
+        $this->pdfOrderId = $order->id;
+        $this->pdfAction = $action;
+        $this->includeServicePhotos = false;
+        $this->pdfPreviewUrl = null;
+        $this->showPdfModal = true;
+
+        if ($action === 'preview') {
+            $this->refreshServiceOrderPdf();
+        }
+    }
+
+    public function updatedIncludeServicePhotos(): void
+    {
+        if ($this->showPdfModal && $this->pdfAction === 'preview') {
+            $this->refreshServiceOrderPdf();
+        }
+    }
+
+    private function refreshServiceOrderPdf(): void
+    {
+        $order = $this->tenantOrder($this->pdfOrderId ?? 0);
+        abort_unless($order, 404);
+        $this->pdfPreviewUrl = null;
+        $service = app(ServiceOrderService::class);
+        $data = $service->preview($order, (int) Auth::id(), $this->includeServicePhotos);
+
+        if (! ($data['pdf'] ?? null)) {
+            $this->error($service->getMessage() ?: 'Não foi possível gerar o preview da ordem de serviço.');
+
+            return;
+        }
+
+        $token = (string) Str::uuid();
+        Cache::put('pdf_preview:'.$token, [
+            'pdf' => $data['pdf'],
+            'filename' => 'ordem-servico-'.$order->number.'.pdf',
+        ], now()->addMinutes(5));
+        $this->pdfPreviewUrl = URL::temporarySignedRoute('pdf-preview.show', now()->addMinutes(5), ['token' => $token]);
+    }
+
+    public function downloadServiceOrderPdf(): ?StreamedResponse
+    {
+        $order = $this->tenantOrder($this->pdfOrderId ?? 0);
+        abort_unless($order, 404);
+        abort_unless(in_array($order->status, [State::CLOSED, State::INVOICED], true), 403);
+
+        $service = app(ServiceOrderService::class);
+        $pdf = $service->pdf($order, (int) Auth::id(), $this->includeServicePhotos);
+
+        if (! $pdf) {
+            $this->error($service->getMessage() ?: 'Não foi possível gerar o PDF da ordem de serviço.');
+
+            return null;
+        }
+
+        return response()->streamDownload(function () use ($pdf): void {
+            echo base64_decode($pdf);
+        }, 'ordem-servico-'.$order->number.'.pdf', ['Content-Type' => 'application/pdf']);
+    }
 
     public function requestRowAction(string $action, int $orderId): void
     {
@@ -232,6 +316,7 @@ class ServiceOrderQueue extends OperationPage
                 'status' => $order->status?->description() ?? '-',
                 'status_color' => $order->status?->color() ?? 'gray',
                 'is_open' => $order->status === State::OPEN,
+                'can_download_pdf' => in_array($order->status, [State::CLOSED, State::INVOICED], true),
                 'priority' => $order->priority?->description() ?? '-',
                 'pix_payment' => $order->latestPixPayment
                     ? ($order->latestPixPayment->status->value === 'paid' ? 'PIX: pagamento confirmado' : 'PIX: '.$order->latestPixPayment->status->description())

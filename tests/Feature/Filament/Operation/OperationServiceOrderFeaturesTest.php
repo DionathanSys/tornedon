@@ -288,6 +288,84 @@ class OperationServiceOrderFeaturesTest extends TestCase
         return [['openServiceOrderPdf'], ['downloadServiceOrderPdf']];
     }
 
+    public static function orderStatuses(): array
+    {
+        return array_map(fn (State $status) => [$status], State::cases());
+    }
+
+    #[DataProvider('orderStatuses')]
+    public function test_list_pdf_actions_respect_order_status(State $status): void
+    {
+        $order = $this->order('OS-LISTA-PDF');
+        $order->update(['status' => $status]);
+        $canDownload = in_array($status, [State::CLOSED, State::INVOICED], true);
+        $service = $this->mock(ServiceOrderService::class);
+        $service->shouldReceive('preview')->once()
+            ->withArgs(fn ($actual, $userId, $photos) => $actual->is($order) && $userId === $this->user->id && $photos === false)
+            ->andReturn(['pdf' => base64_encode('%PDF-list-preview')]);
+
+        $page = Livewire::test(ServiceOrderQueue::class)->set('activeTab', 'all');
+        if ($status !== State::CANCELLED) {
+            $page->assertSee('Preview PDF')->assertSee('Cancelar Ordem');
+            if ($canDownload) {
+                $page->assertSee('Download PDF');
+            } else {
+                $page->assertDontSee('Download PDF');
+            }
+        }
+
+        $page->call('openServiceOrderPdf', 'preview', $order->id)
+            ->assertSet('showPdfModal', true)->assertSet('includeServicePhotos', false);
+        $this->get($page->get('pdfPreviewUrl'))->assertOk()->assertSee('%PDF-list-preview', false);
+
+        if ($canDownload) {
+            $service->shouldReceive('pdf')->once()
+                ->withArgs(fn ($actual, $userId, $photos) => $actual->is($order) && $userId === $this->user->id && $photos === true)
+                ->andReturn(base64_encode('%PDF-list-download'));
+            $page->call('openServiceOrderPdf', 'download', $order->id)
+                ->assertSet('pdfPreviewUrl', null)->set('includeServicePhotos', true)
+                ->call('downloadServiceOrderPdf')->assertFileDownloaded('ordem-servico-'.$order->number.'.pdf');
+        } else {
+            $page->call('downloadServiceOrderPdf')->assertStatus(403);
+            Livewire::test(ServiceOrderQueue::class)->call('openServiceOrderPdf', 'download', $order->id)->assertStatus(403);
+        }
+    }
+
+    public function test_list_pdf_preview_updates_photos_and_clears_previous_preview_on_failure(): void
+    {
+        $order = $this->order('OS-LISTA-PDF-FOTOS');
+        $service = $this->mock(ServiceOrderService::class);
+        $service->shouldReceive('preview')->once()->withArgs(fn ($actual, $userId, $photos) => $actual->is($order) && ! $photos)
+            ->andReturn(['pdf' => base64_encode('%PDF-without-photos')]);
+        $service->shouldReceive('preview')->once()->withArgs(fn ($actual, $userId, $photos) => $actual->is($order) && $photos)
+            ->andReturn(['pdf' => base64_encode('%PDF-with-photos')]);
+        $service->shouldReceive('preview')->once()->andReturn(null);
+        $service->shouldReceive('getMessage')->once()->andReturn('Falha ao gerar PDF.');
+
+        $page = Livewire::test(ServiceOrderQueue::class)->call('openServiceOrderPdf', 'preview', $order->id)
+            ->set('includeServicePhotos', true);
+        $this->get($page->get('pdfPreviewUrl'))->assertOk()->assertSee('%PDF-with-photos', false);
+        $page->set('showPdfModal', false)->call('openServiceOrderPdf', 'preview', $order->id)
+            ->assertSet('includeServicePhotos', false)->assertSet('pdfPreviewUrl', null);
+    }
+
+    public function test_list_pdf_download_rechecks_status_after_opening_modal(): void
+    {
+        $order = $this->order('OS-LISTA-PDF-MUDOU');
+        $order->update(['status' => State::CLOSED]);
+        $page = Livewire::test(ServiceOrderQueue::class)->call('openServiceOrderPdf', 'download', $order->id);
+        $order->update(['status' => State::OPEN]);
+        $page->call('downloadServiceOrderPdf')->assertStatus(403);
+    }
+
+    public function test_list_pdf_actions_reject_other_companies(): void
+    {
+        $foreign = $this->order('OS-LISTA-PDF-FORA', Company::factory()->create(['created_by' => $this->user->id]));
+        foreach (['preview', 'download'] as $action) {
+            Livewire::test(ServiceOrderQueue::class)->call('openServiceOrderPdf', $action, $foreign->id)->assertStatus(404);
+        }
+    }
+
     #[DataProvider('pdfActions')]
     public function test_operation_pdf_actions_reject_other_companies(string $action): void
     {

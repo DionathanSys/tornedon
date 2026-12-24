@@ -13,6 +13,10 @@
                     <x-slot:trigger class="btn btn-ghost btn-sm btn-circle" aria-label="Ações da OS {{ $order['number'] }}">
                         <x-mary-icon name="o-ellipsis-vertical" class="h-4 w-4" />
                     </x-slot:trigger>
+                    @if ($order['can_download_pdf'])
+                        <x-mary-menu-item :id="'download-order-pdf-'.$order['id']" title="Download PDF" icon="o-arrow-down-tray" :wire:click="'openServiceOrderPdf(\'download\', '.$order['id'].')'" />
+                    @endif
+                    <x-mary-menu-item :id="'preview-order-pdf-'.$order['id']" title="Preview PDF" icon="o-eye" :wire:click="'openServiceOrderPdf(\'preview\', '.$order['id'].')'" />
                     <x-mary-menu-item :id="'close-order-'.$order['id']" title="Encerrar Ordem" icon="o-check-circle" :wire:click="'requestRowAction(\'close\', '.$order['id'].')'" :disabled="! $order['is_open']" />
                     <x-mary-menu-item :id="'cancel-order-'.$order['id']" title="Cancelar Ordem" icon="o-x-circle" :wire:click="'requestRowAction(\'cancel\', '.$order['id'].')'" :disabled="! $order['is_open']" />
                     <x-mary-menu-item :id="'duplicate-order-'.$order['id']" title="Duplicar" icon="o-document-duplicate" :wire:click="'requestRowAction(\'duplicate\', '.$order['id'].')'" />
@@ -30,6 +34,21 @@
         <x-slot:actions>
             <x-mary-button label="Voltar" @click="$wire.showRowActionModal = false" />
             <x-mary-button :label="$rowAction === 'duplicate' ? 'Duplicar' : 'Confirmar'" :class="$rowAction === 'cancel' ? 'btn-error' : 'btn-primary'" wire:click="confirmRowAction" spinner="confirmRowAction" />
+        </x-slot:actions>
+    </x-mary-modal>
+
+    <x-mary-modal wire:model="showPdfModal" :title="$pdfAction === 'download' ? 'Baixar PDF da ordem de serviço' : 'Preview da ordem de serviço'" :box-class="$pdfAction === 'preview' ? 'max-w-5xl' : ''" class="backdrop-blur-sm">
+        <x-mary-checkbox label="Incluir fotos do serviço no PDF" wire:model.live="includeServicePhotos" />
+        <p class="mt-1 mb-4 text-sm text-base-content/60">Inclui somente imagens dos anexos do tipo Foto do Serviço ao final do documento.</p>
+        <p wire:loading wire:target="openServiceOrderPdf,includeServicePhotos" class="text-sm text-base-content/60">Gerando PDF...</p>
+        @if ($showPdfModal && $pdfAction === 'preview' && $pdfPreviewUrl)
+            <iframe src="{{ $pdfPreviewUrl }}" title="PDF da ordem de serviço" class="h-[65dvh] w-full rounded-box border border-base-300" wire:key="{{ $pdfPreviewUrl }}"></iframe>
+        @endif
+        <x-slot:actions>
+            <x-mary-button label="Fechar" @click="$wire.showPdfModal = false" />
+            @if ($pdfAction === 'download')
+                <x-mary-button label="Baixar PDF" icon="o-arrow-down-tray" class="btn-primary" wire:click="downloadServiceOrderPdf" spinner="downloadServiceOrderPdf" wire:loading.attr="disabled" wire:target="includeServicePhotos,downloadServiceOrderPdf" />
+            @endif
         </x-slot:actions>
     </x-mary-modal>
 </x-operation.page>
