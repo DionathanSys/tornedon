@@ -79,6 +79,9 @@ class ServiceOrderDetail extends OperationPage
 
     public ?string $signatureTargetId = null;
 
+    // Accept Livewire updates from pages opened before search moved into the select.
+    public string $signatureTargetSearch = '';
+
     public array $reusableSignatureTargets = [];
 
     public string $signatureReuseSignedAt = '';
@@ -516,6 +519,7 @@ class ServiceOrderDetail extends OperationPage
         abort_unless(filled($order->customer_signature), 403);
         $this->resetValidation();
         $this->signatureTargetId = null;
+        $this->signatureTargetSearch = '';
         $this->signatureReuseSignedAt = now()->format('Y-m-d\TH:i');
         $this->sourceSignatureRevision = hash('sha256', $order->customer_signature);
         $this->signatureReusePreview = ['image' => $order->customer_signature, 'name' => $order->customer_signed_by_name, 'number' => $order->number];
@@ -532,6 +536,17 @@ class ServiceOrderDetail extends OperationPage
             ->where('customer_id', $order->customer_id)->whereNotNull('customer_id')
             ->whereKeyNot($order->id)->where('status', '!=', State::CANCELLED->value)
             ->where(fn (Builder $query) => $query->whereNull('customer_signature')->orWhere('customer_signature', ''));
+    }
+
+    public function updatedSignatureTargetSearch(): void
+    {
+        if (! $this->showReuseSignatureModal) {
+            return;
+        }
+
+        $this->signatureTargetId = null;
+        $this->resetValidation('signatureTargetId');
+        $this->searchSignatureTargets($this->signatureTargetSearch);
     }
 
     public function searchSignatureTargets(string $search = ''): void
@@ -580,6 +595,7 @@ class ServiceOrderDetail extends OperationPage
 
         $this->showReuseSignatureModal = false;
         $this->signatureTargetId = null;
+        $this->signatureTargetSearch = '';
         $this->signatureReuseSignedAt = '';
         $this->reusableSignatureTargets = [];
         $this->sourceSignatureRevision = null;

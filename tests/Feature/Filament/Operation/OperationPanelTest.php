@@ -791,6 +791,22 @@ class OperationPanelTest extends TestCase
             ->assertSee($first->number)->assertSee($second->number)->assertDontSee($foreign->number);
     }
 
+    public function test_signature_search_accepts_updates_from_pages_opened_before_search_select_upgrade(): void
+    {
+        [$user, $company] = $this->authenticateTenant();
+        $target = $this->createServiceOrder($user, $company, 'OS-LEGACY-12345');
+        $source = $this->createSignatureSource($user, $company, $target);
+        $other = $this->createServiceOrder($user, $company, 'OS-LEGACY-67890');
+        $other->update(['customer_id' => $target->customer_id]);
+        $page = Livewire::test(ServiceOrderDetail::class, ['record' => $source->id])->call('openSignatureReuse')
+            ->set('signatureTargetId', (string) $other->id)
+            ->set('signatureTargetSearch', '12345')->assertHasNoErrors()
+            ->assertSet('signatureTargetId', null)->assertSee($target->number)->assertDontSee($other->number)
+            ->assertSee('Buscar pelo número da OS');
+        $this->assertSame([$target->id], array_column($page->get('reusableSignatureTargets'), 'id'));
+        $page->set('showReuseSignatureModal', false)->set('signatureTargetSearch', '67890')->assertHasNoErrors();
+    }
+
     public function test_unsigned_orders_cannot_start_signature_reuse(): void
     {
         [$user, $company] = $this->authenticateTenant();
