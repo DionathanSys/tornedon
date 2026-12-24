@@ -8,16 +8,27 @@ use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\View;
 use Illuminate\Validation\ValidationException;
 
 class AcquisitionCostsSchema
 {
     public static function make(FiscalDocument $document): Section
     {
+        $document->loadMissing('items.product');
+        $labels = $document->items->mapWithKeys(function ($item) use ($document): array {
+            $product = $item->product?->company_id === $document->company_id ? $item->product : null;
+            $code = filled($item->product_code) ? $item->product_code : $product?->product_code;
+            $description = filled($item->description) ? $item->description : $product?->name;
+
+            return [$item->id => collect(['Item '.($item->item_number ?? $item->id), $code, $description])
+                ->filter(fn ($part): bool => filled($part))->implode(' — ')];
+        });
+
         return Section::make('Custo de aquisição para o estoque')
+            ->collapsed()
             ->columns(['md' => 2, 'xl' => 5])
             ->description('Informe apenas valores adicionais. O cálculo já inclui frete, seguro, despesas e descontos dos itens. Os ajustes não alteram o valor da nota nem geram contas a pagar. Lance cobranças separadas no financeiro.')
             ->schema([
@@ -28,31 +39,26 @@ class AcquisitionCostsSchema
                     ->options(['value' => 'Proporcional ao valor líquido dos itens', 'weight' => 'Proporcional ao peso bruto', 'manual' => 'Manual por item'])
                     ->default('value')->required()->native(false)->live()->columnSpan(['xl' => 2]),
                 Repeater::make('acquisition_costs.items')->label('Complementos tributários e rateio por item')
-                    ->default($document->items->map(fn ($item): array => ['id' => $item->id, 'name' => $item->description, 'extra' => 0, 'tax_addition' => 0, 'tax_credit' => 0])->all())
+                    ->default($document->items->map(fn ($item): array => ['id' => $item->id, 'extra' => 0, 'tax_addition' => 0, 'tax_credit' => 0])->all())
                     ->addable(false)->deletable(false)->reorderable(false)
                     ->columns(['md' => 3])->columnSpanFull()->live(onBlur: true)
-                    ->itemLabel(fn (array $state): string => $state['name'] ?? 'Produto')
+                    ->itemLabel(fn (array $state): string => $labels->get($state['id'] ?? null, 'Item não identificado'))
                     ->collapsible()
                     ->helperText('Adicione apenas tributos não recuperáveis fora do preço, como IPI ou ST, e deduza somente créditos aproveitáveis conforme o regime e a operação.')
                     ->schema([
                         Hidden::make('id')->required(),
-                        Hidden::make('name')->dehydrated(false),
                         self::amount('extra', 'Rateio manual adicional'),
                         self::amount('tax_addition', 'Tributos a adicionar ao custo'),
                         self::amount('tax_credit', 'Créditos a deduzir'),
                     ]),
-                TextEntry::make('acquisition_cost_preview')->label('Prévia da composição')->columnSpanFull()
-                    ->listWithLineBreaks()
-                    ->state(function (Get $get) use ($document): array {
+                View::make('filament.financial.acquisition-cost-preview')->columnSpanFull()
+                    ->viewData(function (Get $get) use ($document, $labels): array {
                         try {
                             $rows = app(AcquisitionCostService::class)->preview($document, $get('acquisition_costs') ?? ['allocation' => 'value']);
 
-                            return collect($rows)->map(fn (array $row): string => $row['name'].': custo total R$ '.number_format($row['total'], 2, ',', '.')
-                                .' (adicional rateado R$ '.number_format($row['extra'], 2, ',', '.').')'
-                                .($row['base_unit_cost'] !== null ? ' | Custo/'.$row['base_unit'].': R$ '.number_format($row['base_unit_cost'], 4, ',', '.') : '')
-                                .($row['average_cost_after'] !== null ? ' | Média prevista neste item: R$ '.number_format($row['average_cost_after'], 4, ',', '.') : ''))->values()->all();
+                            return ['rows' => $rows, 'labels' => $labels];
                         } catch (ValidationException $exception) {
-                            return collect($exception->errors())->flatten()->all();
+                            return ['messages' => collect($exception->errors())->flatten()->unique()];
                         }
                     }),
             ]);

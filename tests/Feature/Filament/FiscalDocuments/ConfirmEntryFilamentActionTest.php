@@ -24,6 +24,8 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Support\Financial\InstallmentSchedule;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\Repeater;
+use Filament\Schemas\Components\View;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
@@ -151,11 +153,20 @@ class ConfirmEntryFilamentActionTest extends TestCase
         [$document] = $this->preparePendingEntry();
         Log::spy();
 
-        Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->getRouteKey()])
+        $page = Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->getRouteKey()])
             ->callAction('confirmEntry', data: ['generate_account_payable_now' => true])
             ->assertHasActionErrors(['payment_method' => 'required'])
             ->assertNotified('Revise os campos da entrada')
             ->assertActionMounted('confirmEntry');
+
+        $component = $page->instance();
+        $fields = collect($component->getSchema($component->getMountedActionSchemaName())->getFlatComponents());
+        $items = $fields->first(fn ($field) => $field instanceof Repeater && $field->getName() === 'acquisition_costs.items');
+        $keys = array_keys($items->getState());
+        $this->assertSame('Item 1 — PRD-OK — Produto com estoque', $items->getItemLabel($keys[0]));
+        $this->assertSame('Item 2 — PRD-ERRO — Produto sem estoque', $items->getItemLabel($keys[1]));
+        $preview = $fields->first(fn ($field) => $field instanceof View && $field->getView() === 'filament.financial.acquisition-cost-preview');
+        $this->assertStringContainsString('R$ 50,00', $preview->toHtml());
 
         Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) =>
             ($context['fiscal_document_id'] ?? null) === $document->id
