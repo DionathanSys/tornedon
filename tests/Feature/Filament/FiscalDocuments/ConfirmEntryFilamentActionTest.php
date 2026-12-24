@@ -26,6 +26,7 @@ use App\Support\Financial\InstallmentSchedule;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -145,7 +146,26 @@ class ConfirmEntryFilamentActionTest extends TestCase
         $this->assertDatabaseCount('account_payable_installment_payments', 0);
     }
 
-    public function test_confirm_entry_rolls_back_everything_when_any_item_fails(): void
+    public function test_invalid_entry_notifies_the_user_and_logs_the_blocking_field(): void
+    {
+        [$document] = $this->preparePendingEntry();
+        Log::spy();
+
+        Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->getRouteKey()])
+            ->callAction('confirmEntry', data: ['generate_account_payable_now' => true])
+            ->assertHasActionErrors(['payment_method' => 'required'])
+            ->assertNotified('Revise os campos da entrada')
+            ->assertActionMounted('confirmEntry');
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) =>
+            ($context['fiscal_document_id'] ?? null) === $document->id
+            && in_array('mountedActions.0.data.payment_method', $context['fields'] ?? [], true)
+        );
+        $this->assertFalse($document->fresh()->confirmed);
+        $this->assertDatabaseCount('stock_movements', 0);
+    }
+
+    private function preparePendingEntry(): array
     {
         $user = User::factory()->create();
 
@@ -250,10 +270,19 @@ class ConfirmEntryFilamentActionTest extends TestCase
         Filament::setCurrentPanel('admin');
         Filament::setTenant($company);
 
+        return [$document, $validProduct];
+    }
+
+    public function test_confirm_entry_rolls_back_everything_when_any_item_fails(): void
+    {
+        [$document, $validProduct] = $this->preparePendingEntry();
+
         Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->getRouteKey()])
             ->assertActionExists('confirmEntry')
             ->assertActionVisible('confirmEntry')
-            ->callAction('confirmEntry');
+            ->callAction('confirmEntry')
+            ->assertHasNoActionErrors()
+            ->assertNotified();
 
         $document->refresh();
 

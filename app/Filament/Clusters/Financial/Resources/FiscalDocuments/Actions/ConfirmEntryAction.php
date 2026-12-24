@@ -48,12 +48,30 @@ final class ConfirmEntryAction
             ->label('Confirmar')
             ->icon(Heroicon::OutlinedCheckCircle)
             ->color('success')
-            ->modalWidth('2xl')
-            ->modalHeading('Confirmar Documento Fiscal')
-            ->modalSubmitActionLabel('Confirmar entrada')->modalCancelActionLabel('Manter pendente')->stickyModalFooter()
-            ->modalDescription('Confirme a entrada para gerar as movimentações de estoque. O financeiro pode ser gerado agora como conta a pagar ou como lançamento de cartão corporativo.')
+            ->modalWidth('7xl')
+            ->modalHeading('Confirmar nota de entrada')
+            ->modalSubmitActionLabel('Confirmar entrada')
+            ->extraModalWindowAttributes([
+                'x-on:invalid.capture.debounce.100ms' => <<<'JS'
+                    new FilamentNotification()
+                        .danger()
+                        .title('Revise os campos da entrada')
+                        .body($event.target.validationMessage)
+                        .send()
+                    JS,
+            ])
+            ->modalCancelActionLabel('Manter pendente')
+            ->stickyModalFooter()
+            ->modalDescription('A confirmação movimenta o estoque. Você também pode gerar uma conta a pagar ou um lançamento no cartão corporativo.')
             ->visible(fn (FiscalDocument $record): bool => ! $record->confirmed)
             ->schema(fn (FiscalDocument $record): array => self::buildFormSchema($record))
+            ->beforeFormValidated(function (FiscalDocument $record): void {
+                Log::info('ConfirmEntryAction: Confirmação solicitada', [
+                    'fiscal_document_id' => $record->id,
+                    'company_id' => $record->company_id,
+                    'user_id' => Auth::id(),
+                ]);
+            })
             ->action(function (Action $action, FiscalDocument $record, array $data): void {
                 // Bloqueia reprocessamento
                 if ($record->confirmed) {

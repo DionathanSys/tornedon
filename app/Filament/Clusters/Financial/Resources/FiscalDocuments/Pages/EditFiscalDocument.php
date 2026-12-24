@@ -23,10 +23,32 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class EditFiscalDocument extends EditRecord
 {
     protected static string $resource = FiscalDocumentResource::class;
+
+    protected function onValidationError(ValidationException $exception): void
+    {
+        parent::onValidationError($exception);
+
+        if ($this->getMountedAction()?->getName() !== 'confirmEntry') {
+            return;
+        }
+
+        Log::warning('ConfirmEntryAction: Validação bloqueou a confirmação', [
+            'fiscal_document_id' => $this->getRecord()->getKey(),
+            'company_id' => $this->getRecord()->company_id,
+            'user_id' => Auth::id(),
+            'fields' => array_keys($exception->errors()),
+        ]);
+
+        notify::error(
+            title: 'Revise os campos da entrada',
+            message: collect($exception->errors())->flatten()->unique()->take(3)->implode(' '),
+        );
+    }
 
     protected function getHeaderActions(): array
     {
