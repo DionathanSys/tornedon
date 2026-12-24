@@ -192,6 +192,7 @@ class FiscalDocumentForm
                                 ])
                                     ->visibleOn('edit')
                                     ->key('items-relation-manager')
+                                    ->lazy()
                                     ->columnSpanFull(),
                                 LinkedAccountPayablesSection::make(),
                                 Hidden::make('company_id'),

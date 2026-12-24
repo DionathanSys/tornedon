@@ -39,6 +39,8 @@ class ItemsRelationManager extends RelationManager
         $isNfse = $this->getOwnerRecord()->isNfse();
 
         return $table
+            ->recordUrl(null)
+            ->modifyQueryUsing(fn ($query) => $query->with('fiscalDocument'))
             ->recordTitleAttribute('description')
             ->heading($isNfse ? 'Serviços da NFS-e' : 'Itens da Nota de Entrada')
             ->columns([

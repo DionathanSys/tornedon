@@ -35,8 +35,12 @@ class PurchaseReceiptFiscalService
             $costs = app(AcquisitionCostService::class)->preview($document, $costData);
             $lines = [];
             $provisionalState = [];
-            foreach ($document->items()->with('product')->get() as $item) {
-                $links = $document->receiptAllocations()->where('fiscal_document_item_id', $item->id)->with('receiptItem.stockMovement')->orderBy('id')->get();
+            $linksByItem = $document->receiptAllocations()->with([
+                'receiptItem.stockMovement',
+                'receiptItem.allocations' => fn ($query) => $query->withoutGlobalScope(RoleRecordScope::class)->whereNotNull('processed_at'),
+            ])->orderBy('id')->get()->groupBy('fiscal_document_item_id');
+            foreach ($document->items as $item) {
+                $links = $linksByItem->get($item->id, collect());
                 if ($links->isEmpty() && ! $item->product?->has_stock_control) {
                     continue;
                 }
@@ -49,7 +53,7 @@ class PurchaseReceiptFiscalService
                     }
                     $receiptItem = $link->receiptItem;
                     if (! isset($provisionalState[$receiptItem->id])) {
-                        $processed = $receiptItem->allocations()->withoutGlobalScope(RoleRecordScope::class)->whereNotNull('processed_at')->get();
+                        $processed = $receiptItem->allocations;
                         $provisionalState[$receiptItem->id] = ['quantity' => $processed->sum('base_quantity'), 'amount' => $processed->sum('provisional_amount')];
                     }
                     $state = &$provisionalState[$receiptItem->id];

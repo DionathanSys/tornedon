@@ -37,6 +37,7 @@ class AcquisitionCostService
         }
         $totalExtra = (int) round(((float) ($data['freight'] ?? 0) + (float) ($data['insurance'] ?? 0) + (float) ($data['expenses'] ?? 0)) * 100);
         $weights = [];
+        $baseQuantities = [];
         foreach ($document->items as $item) {
             if ($item->product && (int) $item->product->company_id !== (int) $document->company_id) {
                 throw ValidationException::withMessages(['acquisition_costs' => 'Produto de outra empresa vinculado à entrada.']);
@@ -45,8 +46,9 @@ class AcquisitionCostService
             if ($quantity <= 0) {
                 throw ValidationException::withMessages(['acquisition_costs' => 'A quantidade dos itens deve ser positiva.']);
             }
+            $baseQuantities[$item->id] = $this->baseQuantity($item);
             $weight = ($data['allocation'] === 'weight')
-                ? (float) $item->product?->gross_weight * $this->baseQuantity($item)
+                ? (float) $item->product?->gross_weight * $baseQuantities[$item->id]
                 : max(0, (float) $item->total_price - (float) $item->discount_amount);
             if ($totalExtra > 0 && $data['allocation'] === 'weight' && $weight <= 0) {
                 throw ValidationException::withMessages(['acquisition_costs' => 'Cadastre peso bruto positivo em todos os produtos para ratear por peso.']);
@@ -67,14 +69,15 @@ class AcquisitionCostService
             if ($total < 0) {
                 throw ValidationException::withMessages(['acquisition_costs' => 'Descontos e créditos não podem tornar o custo do item negativo.']);
             }
+            $baseQuantity = $baseQuantities[$item->id];
             $rows[$item->id] = [
                 'item_id' => $item->id, 'product_id' => $item->product_id, 'name' => $item->description,
                 'gross' => $gross, 'discount' => $discount, 'document_costs' => $documentCosts,
                 'extra' => $extra, 'tax_addition' => $taxAddition, 'tax_credit' => $taxCredit, 'total' => $total,
                 'unit_cost' => round($total / (float) ($item->quantity ?: $item->taxable_quantity), 4),
-                'base_unit_cost' => $this->baseQuantity($item) > 0 ? round($total / $this->baseQuantity($item), 4) : null,
+                'base_unit_cost' => $baseQuantity > 0 ? round($total / $baseQuantity, 4) : null,
                 'base_unit' => $item->product?->unit?->value,
-                'average_cost_after' => $this->averageAfter($item, $total),
+                'average_cost_after' => $this->averageAfter($item, $total, $baseQuantity),
             ];
         }
 
@@ -93,9 +96,8 @@ class AcquisitionCostService
             ? $conversion->convertToBase($item->product, $unit, (float) $item->quantity)->baseQuantity : 0;
     }
 
-    private function averageAfter(FiscalDocumentItem $item, float $total): ?float
+    private function averageAfter(FiscalDocumentItem $item, float $total, float $quantity): ?float
     {
-        $quantity = $this->baseQuantity($item);
         if ($quantity <= 0 || ! $item->product?->stock) {
             return null;
         }
@@ -121,13 +123,14 @@ class AcquisitionCostService
         if ($total === 0) {
             return array_fill_keys(array_keys($weights), 0);
         }
-        if (array_sum($weights) <= 0) {
+        $totalWeight = array_sum($weights);
+        if ($totalWeight <= 0) {
             throw ValidationException::withMessages(['acquisition_costs' => 'Não há base positiva para ratear. Utilize o rateio manual.']);
         }
         $allocations = [];
         $fractions = [];
         foreach ($weights as $id => $weight) {
-            $exact = $total * $weight / array_sum($weights);
+            $exact = $total * $weight / $totalWeight;
             $allocations[$id] = (int) floor($exact);
             $fractions[$id] = $exact - floor($exact);
         }

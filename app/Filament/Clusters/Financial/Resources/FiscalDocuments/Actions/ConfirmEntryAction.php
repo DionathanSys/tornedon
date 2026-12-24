@@ -185,6 +185,8 @@ final class ConfirmEntryAction
     {
         // Pré-calcula o total da nota a partir dos itens
         $record->loadMissing('items');
+        $hasReceipts = $record->receiptAllocations()->exists();
+        $hasPayable = $record->accountPayables()->exists();
         $totalAmount = FiscalEntryAmount::fromDocument($record);
         $totalFormatted = 'R$ '.number_format($totalAmount, 2, ',', '.');
         $isBpo = Filament::getCurrentPanel()?->getId() === 'bpo';
@@ -196,19 +198,19 @@ final class ConfirmEntryAction
         $methods = array_filter(PaymentMethod::toSelectArray(), fn ($method) => $method === PaymentMethod::CREDIT_CARD->value ? $canCard : $canPayable, ARRAY_FILTER_USE_KEY);
 
         return [
-            AcquisitionCostsSchema::make($record),
+            AcquisitionCostsSchema::make($record, $hasReceipts),
             TextEntry::make('receipt_reconciliation')->label('Conciliação dos recebimentos')
                 ->state(fn (Get $get): string => app(PurchaseReceiptFiscalService::class)->summary($record, $get('acquisition_costs')))
-                ->visible($record->receiptAllocations()->exists())->columnSpanFull(),
+                ->visible($hasReceipts)->columnSpanFull(),
             Toggle::make('accept_receipt_costs')->label('Conferi as quantidades e aceito os ajustes de custo apresentados')
-                ->accepted()->required()->visible($record->receiptAllocations()->exists())->columnSpanFull(),
+                ->accepted()->required()->visible($hasReceipts)->columnSpanFull(),
             TextEntry::make('existing_payable_notice')->label('Financeiro existente')
                 ->state('O contas a pagar já vinculado será preservado. A confirmação processará a entrada de estoque sem gerar outra conta.')
-                ->visible($record->accountPayables()->exists())->columnSpanFull(),
+                ->visible($hasPayable)->columnSpanFull(),
             Toggle::make('generate_account_payable_now')
                 ->label('Gerar conta a pagar agora?')
-                ->default($record->receiptAllocations()->exists())
-                ->visible(($canPayable || $canCard) && ! $record->accountPayables()->exists())
+                ->default($hasReceipts)
+                ->visible(($canPayable || $canCard) && ! $hasPayable)
                 ->live()
                 ->columnSpanFull(),
 

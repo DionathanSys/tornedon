@@ -121,6 +121,25 @@ class PurchaseReceiptWorkflowTest extends TestCase
         $this->assertDatabaseCount('company_card_transactions', 0);
     }
 
+    public function test_entry_updates_the_preview_and_receipt_difference_without_resending_all_inputs(): void
+    {
+        $document = $this->document();
+        $this->link($document, [[$this->receipt(), 10]]);
+        $page = Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->id])
+            ->mountAction('confirmEntry');
+        $this->assertStringNotContainsString('Frete adicional', implode('', $page->effects['partials']));
+
+        $page->set('mountedActions.0.data.cost_fields_loaded', true);
+        $this->assertStringContainsString('Frete adicional', implode('', $page->effects['partials']));
+
+        $page->set('mountedActions.0.data.acquisition_costs.freight', 10);
+        $updates = implode('', $page->effects['partials']);
+        $this->assertStringContainsString('Prévia da composição', $updates);
+        $this->assertStringContainsString('R$ 110,00', $updates);
+        $this->assertStringContainsString('diferença R$ 10,00', $updates);
+        $this->assertStringNotContainsString('Frete adicional', $updates);
+    }
+
     public function test_one_note_reuses_multiple_receipts_and_only_generates_payable_at_fiscal_confirmation(): void
     {
         $first = $this->receipt(4);
