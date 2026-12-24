@@ -118,7 +118,7 @@ class ServiceOrderDetail extends OperationPage
         $order = $this->tenantOrder();
         $actions = [['label' => 'Voltar', 'icon' => 'o-arrow-left', 'url' => ServiceOrderQueue::getUrl(tenant: Filament::getTenant())]];
         if ($order) {
-            $actions[] = ['label' => 'PDF da ordem', 'icon' => 'o-document-text', 'method' => 'openServiceOrderPdf', 'more' => true];
+            $actions[] = ['label' => 'PDF da ordem', 'icon' => 'o-document-text', 'method' => 'downloadServiceOrderPdf', 'more' => true];
         }
         if ($order && $this->operationalSheetEnabled) {
             $actions[] = ['label' => 'Imprimir ficha operacional', 'icon' => 'o-printer', 'method' => 'printOperationalSheet', 'more' => true];
