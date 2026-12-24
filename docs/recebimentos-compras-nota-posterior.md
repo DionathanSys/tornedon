@@ -7,7 +7,11 @@ Fluxo para mercadorias entregues com ordem de compra e faturadas por uma NF cons
 1. Acesse **Estoque → Recebimentos de compras → Criar**.
 2. Informe fornecedor, número da ordem, data e os produtos efetivamente recebidos. Quantidades e custos são expressos na unidade selecionada.
 3. Salve o rascunho. Na aba **Anexos**, adicione a ordem de compra ou comprovante da entrega.
-4. Clique em **Confirmar recebimento**. São usados os itens já salvos.
+4. Confira os subtotais e o valor da ordem. **Confirmar recebimento** salva os itens exibidos e libera o estoque.
+
+Na seleção de produto, pesquise por nome, código interno ou código do fornecedor. Use **Novo produto** para cadastrar e selecionar o item sem sair da compra. O código interno pode ser gerado automaticamente. A unidade base é a unidade de estoque; ao escolher uma unidade alternativa, confira a conversão exibida.
+
+O NCM é opcional nesse cadastro. Quando o XML chegar, abra o DF-e, escolha **Vincular** na linha correspondente e confira o NCM do XML e do produto. Ao salvar o vínculo manual, o sistema preenche apenas um NCM em branco, se o operador puder alterar o produto. O código deve ter oito dígitos, não ser composto apenas de zeros e, quando a tabela local estiver disponível, estar vigente. Divergências são sinalizadas sem substituir o NCM existente. O vínculo não movimenta estoque. Remover o vínculo não apaga o NCM preenchido.
 
 A confirmação cria as entradas e disponibiliza o estoque imediatamente. Não cria conta a pagar nem transação de cartão. O custo informado na ordem serve como custo inicial. Itens confirmados são imutáveis; as unidades e quantidades base ficam preservadas para a conciliação posterior.
 

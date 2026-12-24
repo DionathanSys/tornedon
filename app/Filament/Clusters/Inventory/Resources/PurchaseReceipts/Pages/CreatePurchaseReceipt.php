@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\Pages;
 
 use App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\PurchaseReceiptResource;
 use App\Services\PurchaseReceipt\PurchaseReceiptService;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,13 @@ use Illuminate\Database\Eloquent\Model;
 class CreatePurchaseReceipt extends CreateRecord
 {
     protected static string $resource = PurchaseReceiptResource::class;
+
+    protected static bool $canCreateAnother = false;
+
+    protected function getCreateFormAction(): Action
+    {
+        return parent::getCreateFormAction()->label('Salvar rascunho')->icon('heroicon-o-document-check');
+    }
 
     protected function handleRecordCreation(array $data): Model
     {

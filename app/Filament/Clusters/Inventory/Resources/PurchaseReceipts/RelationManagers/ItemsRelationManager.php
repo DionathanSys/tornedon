@@ -18,6 +18,8 @@ class ItemsRelationManager extends RelationManager
             TextColumn::make('product.name')->label('Produto'),
             TextColumn::make('quantity')->label('Recebido')->numeric(decimalPlaces: 3),
             TextColumn::make('operational_unit')->label('Unidade'),
+            TextColumn::make('unit_price')->label('Custo unitário')->numeric(decimalPlaces: 4, locale: 'pt_BR')->prefix('R$ '),
+            TextColumn::make('subtotal')->label('Subtotal')->state(fn ($record) => $record::subtotal($record->quantity, $record->unit_price))->money('BRL'),
             TextColumn::make('base_quantity')->label('Quantidade base')->numeric(decimalPlaces: 3),
             TextColumn::make('base_unit')->label('Unidade base'),
             TextColumn::make('remaining')->label('Pendente de vínculo (base)')->state(fn ($record) => $record->remainingQuantity())->numeric(decimalPlaces: 3),

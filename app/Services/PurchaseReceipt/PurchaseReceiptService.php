@@ -96,7 +96,7 @@ class PurchaseReceiptService
                 $this->ensure($product->has_stock_control && $product->is_active, 'Produto sem controle de estoque ou inativo.');
                 $stock = ProductStock::where('company_id', $company->id)->where('product_id', $product->id)->firstOrFail();
                 $service = app(StockMovementService::class);
-                $total = round((float) $item->quantity * (float) $item->unit_price, 2);
+                $total = $item::subtotal($item->quantity, $item->unit_price);
                 $movement = $service->create([
                     'company_id' => $company->id, 'product_id' => $product->id, 'product_stock_id' => $stock->id,
                     'type' => 'entry', 'operational_unit' => $item->operational_unit, 'quantity' => $item->quantity,

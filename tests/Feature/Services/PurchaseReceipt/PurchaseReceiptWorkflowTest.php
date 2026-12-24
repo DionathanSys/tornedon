@@ -5,26 +5,32 @@ namespace Tests\Feature\Services\PurchaseReceipt;
 use App\Enum\FiscalDocument\DocumentModel;
 use App\Enum\FiscalDocument\OperationType;
 use App\Enum\FiscalDocument\Status;
+use App\Enum\SefazDistributionDocument\ManifestationStatus;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\Pages\EditFiscalDocument;
 use App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\Pages\CreatePurchaseReceipt;
 use App\Filament\Clusters\Inventory\Resources\PurchaseReceipts\Pages\EditPurchaseReceipt;
+use App\Livewire\SefazDistributionDocumentItemsTable;
 use App\Models\AcquisitionCostAdjustment;
 use App\Models\Company;
 use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentItem;
+use App\Models\NcmCode;
 use App\Models\Partner;
 use App\Models\Product;
 use App\Models\ProductStock;
 use App\Models\PurchaseReceipt;
 use App\Models\PurchaseReceiptAllocation;
+use App\Models\SefazDistributionDocument;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Services\Fiscal\Sefaz\LinkSefazProduct;
 use App\Services\FiscalDocument\Actions\ProcessFiscalEntryStockAction;
 use App\Services\FiscalDocument\AdditionalAcquisitionCostService;
 use App\Services\PurchaseReceipt\PurchaseReceiptFiscalService;
 use App\Services\PurchaseReceipt\PurchaseReceiptService;
 use App\Services\StockMovement\Actions\CalculateProductStockSnapshotAction;
 use App\Services\StockMovement\StockMovementService;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -362,6 +368,98 @@ class PurchaseReceiptWorkflowTest extends TestCase
         $this->assertEquals(0.02, PurchaseReceiptAllocation::sum('fiscal_amount'));
         $this->assertGreaterThanOrEqual(0, (float) PurchaseReceiptAllocation::min('fiscal_amount'));
         $this->assertEquals(4, $this->stock->fresh()->quantity_total);
+    }
+
+    private function dfe(string $ncm): SefazDistributionDocument
+    {
+        return SefazDistributionDocument::create([
+            'company_id' => $this->company->id, 'partner_id' => $this->supplier->id, 'document_key' => str_repeat('1', 44),
+            'status' => \App\Enum\SefazDistributionDocument\Status::FULL_XML_AVAILABLE, 'full_xml_available' => true,
+            'manifestation_status' => ManifestationStatus::ACCEPTED,
+            'items_json' => [['line' => 1, 'product_code' => 'M-1', 'description' => 'Material', 'unit' => 'UN', 'ncm' => $ncm]],
+        ]);
+    }
+
+    public function test_quick_product_creation_and_later_ncm_from_manual_dfe_link(): void
+    {
+        $page = Livewire::test(CreatePurchaseReceipt::class);
+        $key = array_key_first($page->get('data.items'));
+        $page->callAction(TestAction::make('createOption')->schemaComponent("items.{$key}.product_id", 'form'), data: [
+            'name' => 'Material novo', 'unit' => 'UN', 'manufacturer_code' => 'M-1',
+        ])->assertHasNoActionErrors();
+        $product = Product::where('name', 'Material novo')->sole();
+        $this->assertNull($product->tax->ncm_code);
+        $this->assertEquals(0, $product->stock->quantity_total);
+        $page->assertSet("data.items.{$key}.product_id", $product->id)->assertSet("data.items.{$key}.operational_unit", 'UN')
+            ->set('data.supplier_id', $this->supplier->id)->set('data.order_number', 'OC-1')
+            ->set("data.items.{$key}.quantity", 3)->set("data.items.{$key}.unit_price", 12.3456)
+            ->assertSee('37,04')->call('create')->assertHasNoFormErrors();
+        $receipt = PurchaseReceipt::sole();
+        $this->assertEquals($product->id, $receipt->items()->sole()->product_id);
+        $document = $this->dfe('01012100');
+        Livewire::test(SefazDistributionDocumentItemsTable::class, ['documentId' => $document->id])
+            ->assertSee('01012100')->callAction(TestAction::make('link')->table('0'), data: ['product_id' => $product->id, 'product_unit' => 'UN'])->assertHasNoActionErrors();
+        $this->assertSame('01012100', $product->fresh()->tax->ncm_code);
+        $this->assertSame($product->id, $document->fresh()->items_json[0]['product_id']);
+        $this->assertDatabaseHas('audit_entries', ['event' => 'product.ncm_from_dfe', 'actor_user_id' => $this->user->id]);
+        $this->assertDatabaseCount('stock_movements', 0);
+    }
+
+    public function test_divergent_ncm_is_preserved_and_reported(): void
+    {
+        $this->product->tax()->create(['created_by' => $this->user->id, 'ncm_code' => '73181500']);
+        $document = $this->dfe('01012100');
+        $result = app(LinkSefazProduct::class)->execute($this->company, $this->user, $document->id, 0, $this->product->id, 'UN');
+        $this->assertTrue($result['warning']);
+        $this->assertSame('73181500', $this->product->fresh()->tax->ncm_code);
+        $this->assertSame($this->product->id, $document->fresh()->items_json[0]['product_id']);
+    }
+
+    public function test_quick_creation_saves_a_known_formatted_ncm(): void
+    {
+        NcmCode::create(['code' => '73181500', 'description' => 'Parafusos', 'start_date' => '2020-01-01']);
+        $page = Livewire::test(CreatePurchaseReceipt::class);
+        $key = array_key_first($page->get('data.items'));
+        $page->callAction(TestAction::make('createOption')->schemaComponent("items.{$key}.product_id", 'form'), data: [
+            'name' => 'Parafuso', 'unit' => 'UN', 'ncm_code' => '7318.15.00',
+        ])->assertHasNoActionErrors();
+        $this->assertSame('73181500', Product::where('name', 'Parafuso')->sole()->tax->ncm_code);
+    }
+
+    public function test_ncm_is_not_copied_from_a_different_company(): void
+    {
+        $foreign = Company::create(['name' => 'Outra', 'document_number' => '42345678000190', 'address' => [], 'is_active' => true, 'created_by' => $this->user->id]);
+        $this->user->companies()->attach($foreign, ['role' => 'owner', 'is_active' => true]);
+        $document = $this->dfe('01012100');
+        $this->expectException(ModelNotFoundException::class);
+        app(LinkSefazProduct::class)->execute($foreign, $this->user, $document->id, 0, $this->product->id, 'UN');
+    }
+
+    public function test_invalid_ncm_and_missing_product_permission_do_not_prevent_mapping(): void
+    {
+        $document = $this->dfe('00');
+        $service = app(LinkSefazProduct::class);
+        $result = $service->execute($this->company, $this->user, $document->id, 0, $this->product->id, 'UN');
+        $this->assertTrue($result['warning']);
+        $this->assertNull($this->product->fresh()->tax);
+        $this->user->companyAccesses()->create(['company_id' => $this->company->id, 'permissions' => ['sefaz_documents.update', 'products.view'], 'panels' => ['admin' => true], 'navigation' => []]);
+        $document->update(['items_json' => [['line' => 1, 'ncm_code' => '73181500']]]);
+        $result = $service->execute($this->company, $this->user, $document->id, 0, $this->product->id, 'UN');
+        $this->assertStringContainsString('permissão', $result['message']);
+        $this->assertNull($this->product->fresh()->tax);
+        $this->assertSame($this->product->id, $document->fresh()->items_json[0]['product_id']);
+    }
+
+    public function test_form_shows_base_quantity_and_confirms_the_displayed_items(): void
+    {
+        $this->product->alternativeUnitConversions()->create(['unit' => 'CX', 'conversion_factor' => 12]);
+        $receipt = app(PurchaseReceiptService::class)->save($this->data(1, 120, 'CX'), $this->user, $this->company);
+        $page = Livewire::test(EditPurchaseReceipt::class, ['record' => (string) $receipt->id]);
+        $key = array_key_first($page->get('data.items'));
+        $page->set("data.items.{$key}.quantity", 2)->assertSee('24,000 UN')->assertSee('240,00')
+            ->callAction('confirmReceipt')->assertHasNoActionErrors()->assertSee('Aguardando NF')->assertSee('240,00');
+        $this->assertEquals(24, $this->stock->fresh()->quantity_total);
+        $this->assertEquals(240, StockMovement::sole()->additional_info['acquisition_cost']['total']);
     }
 
     private function exit(float $quantity): void

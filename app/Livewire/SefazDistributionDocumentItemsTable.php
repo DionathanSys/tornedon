@@ -6,10 +6,12 @@ use App\Enum\Product\Unit;
 use App\Filament\Clusters\Inventory\Resources\Products\ProductResource;
 use App\Models\Product;
 use App\Models\SefazDistributionDocument;
-use App\Services\Fiscal\Sefaz\SefazDistributionDocumentService;
+use App\Services\Fiscal\Sefaz\LinkSefazProduct;
 use App\Services\Product\ProductUnitConversionService;
 use Filament\Actions\Action;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\Select;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
@@ -18,11 +20,12 @@ use Filament\Tables\Table;
 use Filament\Tables\TableComponent;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Auth;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 
 class SefazDistributionDocumentItemsTable extends TableComponent
 {
+    #[Locked]
     public int $documentId;
 
     /**
@@ -32,6 +35,7 @@ class SefazDistributionDocumentItemsTable extends TableComponent
 
     public function mount(int $documentId): void
     {
+        $this->documentId = $documentId;
         $this->refreshProductOptions();
     }
 
@@ -62,6 +66,7 @@ class SefazDistributionDocumentItemsTable extends TableComponent
                 TextColumn::make('quantity')
                     ->label('Qtd.')
                     ->placeholder('-'),
+                TextColumn::make('xml_ncm')->label('NCM do XML')->placeholder('Ausente'),
                 TextColumn::make('xml_unit')
                     ->label('Unidade NF')
                     ->state(fn (array $record): string => $this->formatUnitLabel($record['xml_unit'] ?? null))
@@ -85,10 +90,12 @@ class SefazDistributionDocumentItemsTable extends TableComponent
             ])
             ->recordActions([
                 Action::make('link')
+                    ->modalHeading('Vincular produto do XML')->modalSubmitActionLabel('Salvar vínculo')
                     ->iconButton()
                     ->tooltip(fn (array $record): string => $record['product_id'] ? 'Alterar vínculo' : 'Vincular')
                     ->icon('heroicon-o-link')
                     ->schema([
+                        TextEntry::make('xml_ncm')->label('NCM do XML')->state(fn (array $record) => $record['xml_ncm'] ?: 'Ausente'),
                         Select::make('product_id')
                             ->label('Produto interno')
                             ->options(fn (): array => $this->productOptions)
@@ -99,6 +106,16 @@ class SefazDistributionDocumentItemsTable extends TableComponent
                                 $set('product_unit', $this->defaultUnitForProduct(is_numeric($state) ? (int) $state : null));
                             })
                             ->required(),
+                        TextEntry::make('current_ncm')->label('NCM do produto')
+                            ->visible(fn (Get $get) => filled($get('product_id')))
+                            ->state(function (Get $get, array $record): string {
+                                $current = Product::where('company_id', Filament::getTenant()->id)->find($get('product_id'))?->tax?->ncm_code;
+                                if (blank($current)) {
+                                    return 'Pendente. Ao salvar, o sistema preencherá o NCM se o XML tiver um código válido e você puder editar o produto.';
+                                }
+
+                                return $current.($record['xml_ncm'] && $record['xml_ncm'] !== $current ? ' · Divergente do XML. Será mantido.' : '');
+                            }),
                         Select::make('product_unit')
                             ->label('Unidade para este fornecedor')
                             ->options(fn (Get $get): array => $this->unitOptionsForProduct(is_numeric($get('product_id')) ? (int) $get('product_id') : null))
@@ -140,7 +157,7 @@ class SefazDistributionDocumentItemsTable extends TableComponent
 
     protected function getDocument(): SefazDistributionDocument
     {
-        return SefazDistributionDocument::query()->findOrFail($this->documentId);
+        return SefazDistributionDocument::where('company_id', Filament::getTenant()->id)->findOrFail($this->documentId);
     }
 
     protected function refreshProductOptions(): void
@@ -175,6 +192,7 @@ class SefazDistributionDocumentItemsTable extends TableComponent
                         'product_code' => $item['product_code'] ?? null,
                         'description' => $item['description'] ?? null,
                         'quantity' => $item['quantity'] ?? null,
+                        'xml_ncm' => $item['ncm'] ?? $item['ncm_code'] ?? null,
                         'xml_unit' => $item['taxable_unit'] ?? $item['unit_of_measure'] ?? $item['unit'] ?? null,
                         'product_id' => $item['product_id'] ?? null,
                         'product_unit' => $item['product_unit'] ?? null,
@@ -187,62 +205,18 @@ class SefazDistributionDocumentItemsTable extends TableComponent
     protected function updateItemMapping(int $itemIndex, ?int $productId, ?string $productUnit): void
     {
         $document = $this->getDocument();
-        $product = $productId
-            ? Product::query()
-                ->whereKey($productId)
-                ->where('company_id', $document->company_id)
-                ->first()
-            : null;
-
-        if ($productId !== null && ! $product) {
-            Notification::make()
-                ->title('Produto inválido')
-                ->danger()
-                ->body('Selecione um produto da empresa atual para continuar.')
-                ->send();
-
-            return;
+        $result = app(LinkSefazProduct::class)->execute(Filament::getTenant(), Filament::auth()->user(), $document->id, $itemIndex, $productId, $productUnit);
+        $notification = Notification::make()->title($productId ? 'Vínculo atualizado' : 'Vínculo removido');
+        $message = $result['message'];
+        if ($productId && ! $document->partner_id) {
+            $message .= ' Vincule o fornecedor para reaproveitar a associação nas próximas notas.';
         }
-
-        if ($product && ! $this->isAllowedUnitForProduct($product, $productUnit)) {
-            Notification::make()
-                ->title('Unidade inválida')
-                ->danger()
-                ->body('Selecione a unidade padrão do produto ou uma unidade alternativa cadastrada nele.')
-                ->send();
-
-            return;
-        }
-
-        $updatedItems = collect($document->items_json ?? [])
-            ->values()
-            ->map(function (array $item, int $index) use ($itemIndex, $product, $productUnit): array {
-                if ($index !== $itemIndex) {
-                    return $item;
-                }
-
-                $item['product_id'] = $product?->id;
-                $item['product_name'] = $product?->name;
-                $item['product_unit'] = $product?->id ? $this->normalizeUnit($productUnit) : null;
-
-                return $item;
-            })
-            ->all();
-
-        app(SefazDistributionDocumentService::class)->updateItemMappings($document, $updatedItems, Auth::id());
-
-        $notification = Notification::make()->title('Vínculo atualizado');
-
-        if ($document->partner_id === null) {
-            $notification
-                ->warning()
-                ->body('O vínculo e a unidade foram salvos neste DF-e, mas o pré-vínculo automático só será reaproveitado após vincular o fornecedor.');
+        $notification->body($message);
+        if ($result['warning'] || ($productId && ! $document->partner_id)) {
+            $notification->warning();
         } else {
-            $notification
-                ->success()
-                ->body('O vínculo e a unidade foram salvos e serão reaproveitados nas próximas notas deste fornecedor.');
+            $notification->success();
         }
-
         $notification->send();
 
         $this->resetTable();
@@ -255,6 +229,7 @@ class SefazDistributionDocumentItemsTable extends TableComponent
         }
 
         $product = Product::query()
+            ->where('company_id', Filament::getTenant()->id)
             ->with('alternativeUnitConversions')
             ->find($productId);
 
@@ -278,22 +253,13 @@ class SefazDistributionDocumentItemsTable extends TableComponent
             return null;
         }
 
-        $product = Product::query()->find($productId);
+        $product = Product::where('company_id', Filament::getTenant()->id)->find($productId);
 
         if (! $product) {
             return null;
         }
 
         return $product->unit?->value ?? (string) $product->unit;
-    }
-
-    private function isAllowedUnitForProduct(Product $product, ?string $unit): bool
-    {
-        if (! is_string($unit) || trim($unit) === '') {
-            return false;
-        }
-
-        return app(ProductUnitConversionService::class)->isAllowedUnit($product, $unit);
     }
 
     private function formatUnitLabel(?string $unit): string
@@ -303,14 +269,5 @@ class SefazDistributionDocumentItemsTable extends TableComponent
         }
 
         return Unit::toSelectArray()[$unit] ?? $unit;
-    }
-
-    private function normalizeUnit(?string $unit): ?string
-    {
-        if (! is_string($unit) || trim($unit) === '') {
-            return null;
-        }
-
-        return mb_strtoupper(trim($unit));
     }
 }

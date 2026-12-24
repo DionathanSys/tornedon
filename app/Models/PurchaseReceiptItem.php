@@ -9,6 +9,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class PurchaseReceiptItem extends Model
 {
+    public static function subtotal(mixed $quantity, mixed $unitPrice): float
+    {
+        return round((float) $quantity * (float) $unitPrice, 2);
+    }
+
     protected $guarded = ['id'];
 
     protected $casts = ['quantity' => 'decimal:3', 'unit_price' => 'decimal:4', 'base_quantity' => 'decimal:3'];

@@ -4,21 +4,17 @@ namespace App\Filament\Clusters\Inventory\Resources\PurchaseReceipts;
 
 use App\Filament\RelationManagers\AttachmentsRelationManager;
 use App\Models\CompanyPartner;
-use App\Models\Product;
 use App\Models\PurchaseReceipt;
-use App\Services\Product\ProductUnitConversionService;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
-use Filament\Schemas\Components\Utilities\Get;
-use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
@@ -56,33 +52,23 @@ class PurchaseReceiptResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Recebimento por ordem de compra')
-                ->description('Salve o rascunho e confirme o recebimento para liberar o estoque. A conta a pagar será gerada somente na etapa da nota fiscal.')
+            Section::make('Dados da compra')->icon('heroicon-o-clipboard-document-list')->compact()
                 ->disabled(fn (?PurchaseReceipt $record) => $record && $record->status !== 'draft')
-                ->columns(3)->columnSpanFull()->schema([
-                    Select::make('supplier_id')->label('Fornecedor')->options(fn () => self::supplierOptions())->searchable()->native(false)->required(),
-                    TextInput::make('order_number')->label('Número da ordem de compra')->required()->maxLength(100),
-                    DatePicker::make('received_at')->label('Data do recebimento')->default(today())->required(),
-                    Textarea::make('notes')->label('Observações')->maxLength(5000)->columnSpanFull(),
-                    Repeater::make('items')->label('Produtos recebidos')->minItems(1)->defaultItems(1)->columns(4)->columnSpanFull()->schema([
-                        Select::make('product_id')->label('Produto')->options(fn () => Product::where('company_id', Filament::getTenant()->id)
-                            ->where('has_stock_control', true)->where('is_active', true)->orderBy('name')->pluck('name', 'id'))
-                            ->searchable()->native(false)->required()->live()
-                            ->afterStateUpdated(function ($state, Set $set): void {
-                                $product = Product::where('company_id', Filament::getTenant()->id)->find($state);
-                                $set('operational_unit', $product?->unit?->value);
-                            }),
-                        Select::make('operational_unit')->label('Unidade')->native(false)->required()
-                            ->options(function (Get $get): array {
-                                $product = Product::where('company_id', Filament::getTenant()->id)->find($get('product_id'));
-                                $units = $product ? app(ProductUnitConversionService::class)->getAvailableUnits($product) : [];
-
-                                return array_combine($units, $units);
-                            }),
-                        TextInput::make('quantity')->label('Quantidade recebida')->numeric()->minValue(0.001)->step(0.001)->required(),
-                        TextInput::make('unit_price')->label('Custo unitário (R$)')->numeric()->minValue(0)->step(0.0001)->required(),
-                    ]),
+                ->columns(['md' => 6])->columnSpanFull()->schema([
+                    Select::make('supplier_id')->label('Fornecedor')->options(fn () => self::supplierOptions())->searchable()->native(false)->required()->columnSpan(['md' => 2]),
+                    TextInput::make('order_number')->label('Ordem de compra')->placeholder('Ex.: OC-123')->required()->maxLength(100),
+                    DatePicker::make('received_at')->label('Recebido em')->default(today())->required()->columnSpan(['md' => 2]),
+                    TextEntry::make('receipt_status')->label('Situação')->badge()
+                        ->state(fn (?PurchaseReceipt $record) => PurchaseReceipt::STATUSES[$record?->status ?? 'draft'])
+                        ->color(fn (?PurchaseReceipt $record) => match ($record?->status) {
+                            'pending', 'partial' => 'warning', 'linked' => 'success', 'canceled' => 'danger', default => 'gray',
+                        }),
                 ]),
+            ReceiptItemsForm::section(),
+            Section::make('Observações')->compact()->collapsible()->collapsed(fn (?PurchaseReceipt $record) => blank($record?->notes))
+                ->columnSpanFull()->schema([Textarea::make('notes')->hiddenLabel()->rows(2)->maxLength(5000)
+                ->disabled(fn (?PurchaseReceipt $record) => $record && $record->status !== 'draft')]),
+            ReceiptItemsForm::summary(),
         ]);
     }
 
