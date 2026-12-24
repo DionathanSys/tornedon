@@ -3,6 +3,7 @@
 namespace App\Filament\Operation\Pages\ServiceOrders;
 
 use App\Enum\ServiceOrder\State;
+use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\FindServiceOrderPdfAction;
 use App\Filament\Operation\Concerns\HasDateFilters;
 use App\Filament\Operation\OperationPage;
 use App\Models\ServiceOrder;
@@ -10,6 +11,7 @@ use App\Services\ServiceOrder\CloseServiceOrderWorkflow;
 use App\Services\ServiceOrder\DuplicateServiceOrderWorkflow;
 use App\Services\ServiceOrder\ServiceOrderService;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -35,6 +37,11 @@ class ServiceOrderQueue extends OperationPage
     protected static ?string $slug = 'ordens';
 
     protected string $view = 'filament.operation.pages.service-order-queue';
+
+    public function findServiceOrderPdfAction(): Action
+    {
+        return FindServiceOrderPdfAction::make();
+    }
 
     public string $activeTab = 'open';
 

@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages;
 
 use App\Enum\ServiceOrder\State;
 use App\Filament\Clusters\Sales\Actions\ExportCustomerSalesSummaryAction;
+use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\Actions\FindServiceOrderPdfAction;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\ServiceOrderResource;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
@@ -40,6 +41,7 @@ class ListServiceOrders extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            FindServiceOrderPdfAction::make(),
             ExportCustomerSalesSummaryAction::make(),
         ];
     }

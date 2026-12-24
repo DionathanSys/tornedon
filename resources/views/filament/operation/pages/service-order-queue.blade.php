@@ -1,4 +1,6 @@
 <x-operation.page title="Ordens de Serviço">
+    <div>{{ $this->findServiceOrderPdfAction }}</div>
+    <x-filament-actions::modals />
     <x-operation.panel>
         <x-mary-input wire:model.live.debounce.300ms="search" placeholder="Buscar número, cliente ou equipamento" icon="o-magnifying-glass" clearable aria-label="Buscar ordens" />
         @include('filament.operation.date-filters')
