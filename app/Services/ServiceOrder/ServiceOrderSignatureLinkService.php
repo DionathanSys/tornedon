@@ -8,6 +8,7 @@ use App\Exceptions\ServiceOrderSignatureException;
 use App\Models\ServiceOrder;
 use App\Models\ServiceOrderSignatureLink;
 use App\Services\Audit\AuditRecorder;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -153,9 +154,9 @@ final class ServiceOrderSignatureLinkService
         });
     }
 
-    public function reuseSignature(ServiceOrder $sourceOrder, int $targetId, int $signedBy, Request $request, ?string $expectedSourceHash = null): ServiceOrder
+    public function reuseSignature(ServiceOrder $sourceOrder, int $targetId, int $signedBy, Request $request, CarbonInterface $signedAt, ?string $expectedSourceHash = null): ServiceOrder
     {
-        return DB::transaction(function () use ($sourceOrder, $targetId, $signedBy, $request, $expectedSourceHash): ServiceOrder {
+        return DB::transaction(function () use ($sourceOrder, $targetId, $signedBy, $request, $signedAt, $expectedSourceHash): ServiceOrder {
             $orders = ServiceOrder::query()->where('company_id', $sourceOrder->company_id)
                 ->whereIn('id', [$sourceOrder->getKey(), $targetId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $order = $orders->get($targetId);
@@ -178,14 +179,14 @@ final class ServiceOrderSignatureLinkService
                 throw new ServiceOrderSignatureException('A assinatura de origem mudou. Reabra a reutilização para conferir.', 409);
             }
 
-            return $this->persistSignature($order, $source->customer_signed_by_name, $source->customer_signature, $request, $signedBy, signatureSource: $source);
+            return $this->persistSignature($order, $source->customer_signed_by_name, $source->customer_signature, $request, $signedBy, signatureSource: $source, signatureDate: $signedAt);
         });
     }
 
-    private function persistSignature(ServiceOrder $order, ?string $name, string $signature, Request $request, ?int $signedBy = null, ?ServiceOrderSignatureLink $link = null, ?ServiceOrder $signatureSource = null): ServiceOrder
+    private function persistSignature(ServiceOrder $order, ?string $name, string $signature, Request $request, ?int $signedBy = null, ?ServiceOrderSignatureLink $link = null, ?ServiceOrder $signatureSource = null, ?CarbonInterface $signatureDate = null): ServiceOrder
     {
         $replacing = filled($order->customer_signature);
-        $signedAt = now();
+        $signedAt = $signatureDate ?? now();
         $metadata = [
             'ip' => $request->ip(),
             'user_agent' => Str::limit((string) $request->userAgent(), 1000, ''),

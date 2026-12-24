@@ -40,18 +40,10 @@
 @endif
 
 @if ($showReuseSignatureModal)
-    <x-mary-modal wire:model="showReuseSignatureModal" title="Reutilizar assinatura" subtitle="Selecione uma OS sem assinatura do mesmo cliente. O destino será assinado com a data e hora atuais." box-class="max-w-2xl" class="backdrop-blur-sm">
+    <x-mary-modal wire:model="showReuseSignatureModal" title="Reutilizar assinatura" subtitle="Selecione uma OS sem assinatura do mesmo cliente e confira a data e hora que serão utilizadas." box-class="max-w-2xl" class="backdrop-blur-sm">
         <div class="space-y-4">
-            <x-mary-input label="Pesquisar pelo número da ordem" wire:model.live.debounce.300ms="signatureTargetSearch" placeholder="Digite o número da OS" icon="o-magnifying-glass" />
-            @if ($this->reusableSignatureTargets)
-                <x-mary-select label="OS que receberá a assinatura" wire:model.live="signatureTargetId" :options="$this->reusableSignatureTargets" placeholder="Selecione uma OS" />
-                <p class="text-xs text-base-content/60">Exibindo até 50 ordens. Use a pesquisa para localizar pelo número.</p>
-            @else
-                <p class="text-sm text-base-content/70">Nenhuma ordem sem assinatura encontrada para este cliente com os filtros informados.</p>
-            @endif
-            @error('signatureTargetId')
-                <p class="text-sm text-error">{{ $message }}</p>
-            @enderror
+            <x-operation.search-select label="OS que receberá a assinatura" wire:model.live="signatureTargetId" :options="$reusableSignatureTargets" search-function="searchSignatureTargets" placeholder="Buscar pelo número da OS" debounce="300ms" />
+            <x-mary-input label="Data e hora da assinatura" type="datetime-local" wire:model="signatureReuseSignedAt" required />
             @if ($preview = $signatureReusePreview)
                 <p class="text-sm">Assinatura de origem: OS #{{ $preview['number'] }}.</p>
                 <div class="rounded-box border border-base-300 bg-white p-4">

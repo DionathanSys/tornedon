@@ -19,6 +19,7 @@ use App\Services\ServiceOrder\ServiceOrderSignatureLinkService;
 use App\Services\ServiceOrderItem\ServiceOrderItemService;
 use App\Support\OperationMoney;
 use App\Support\ServiceOrderOperationalSheet;
+use Carbon\CarbonImmutable;
 use Filament\Facades\Filament;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -78,7 +79,9 @@ class ServiceOrderDetail extends OperationPage
 
     public ?string $signatureTargetId = null;
 
-    public string $signatureTargetSearch = '';
+    public array $reusableSignatureTargets = [];
+
+    public string $signatureReuseSignedAt = '';
 
     #[Locked]
     public array $signatureReusePreview = [];
@@ -513,10 +516,11 @@ class ServiceOrderDetail extends OperationPage
         abort_unless(filled($order->customer_signature), 403);
         $this->resetValidation();
         $this->signatureTargetId = null;
-        $this->signatureTargetSearch = '';
+        $this->signatureReuseSignedAt = now()->format('Y-m-d\TH:i');
         $this->sourceSignatureRevision = hash('sha256', $order->customer_signature);
         $this->signatureReusePreview = ['image' => $order->customer_signature, 'name' => $order->customer_signed_by_name, 'number' => $order->number];
         $this->showReuseSignatureModal = true;
+        $this->searchSignatureTargets();
         $this->loadOrder(preserveForm: true);
     }
 
@@ -530,24 +534,20 @@ class ServiceOrderDetail extends OperationPage
             ->where(fn (Builder $query) => $query->whereNull('customer_signature')->orWhere('customer_signature', ''));
     }
 
-    #[Computed]
-    public function reusableSignatureTargets(): array
+    public function searchSignatureTargets(string $search = ''): void
     {
-        if (! $this->showReuseSignatureModal) {
-            return [];
+        abort_unless($this->showReuseSignatureModal, 403);
+        $query = $this->signatureTargetQuery();
+        $records = (clone $query)
+            ->when(trim($search) !== '', fn (Builder $query) => $query->where('number', 'like', '%'.trim($search).'%'))
+            ->orderByDesc('order_date')->orderByDesc('id')->limit(50)->get(['id', 'number', 'status', 'order_date']);
+
+        if ($selected = (clone $query)->find($this->signatureTargetId)) {
+            $records = $records->push($selected)->unique('id');
         }
 
-        return $this->signatureTargetQuery()
-            ->when(trim($this->signatureTargetSearch) !== '', fn (Builder $query) => $query->where('number', 'like', '%'.trim($this->signatureTargetSearch).'%'))
-            ->orderByDesc('order_date')->orderByDesc('id')->limit(50)->get(['id', 'number', 'status', 'order_date'])
-            ->map(fn (ServiceOrder $target): array => ['id' => $target->id, 'name' => 'OS #'.$target->number.' · '.$target->status->description().' · '.($target->order_date?->format('d/m/Y') ?? 'Data não informada')])->all();
-    }
-
-    public function updatedSignatureTargetSearch(): void
-    {
-        $this->signatureTargetId = null;
-        $this->resetValidation('signatureTargetId');
-        unset($this->reusableSignatureTargets);
+        $this->reusableSignatureTargets = $records
+            ->map(fn (ServiceOrder $target): array => ['id' => $target->id, 'name' => 'OS #'.$target->number.' · '.$target->status->description().' · '.($target->order_date?->format('d/m/Y') ?? 'Data não informada')])->values()->all();
     }
 
     public function reuseCustomerSignature(): void
@@ -556,12 +556,16 @@ class ServiceOrderDetail extends OperationPage
         $order = $this->signatureOrder();
         $this->validate([
             'signatureTargetId' => ['required', 'integer'],
+            'signatureReuseSignedAt' => ['required', 'date_format:Y-m-d\TH:i'],
         ], [
             'signatureTargetId.required' => 'Selecione a OS que receberá a assinatura.',
+            'signatureReuseSignedAt.required' => 'Informe a data e hora da assinatura.',
+            'signatureReuseSignedAt.date_format' => 'Informe uma data e hora válidas para a assinatura.',
         ]);
 
         try {
-            $target = app(ServiceOrderSignatureLinkService::class)->reuseSignature($order, (int) $this->signatureTargetId, (int) Auth::id(), request(), $this->sourceSignatureRevision);
+            $signedAt = CarbonImmutable::createFromFormat('!Y-m-d\TH:i', $this->signatureReuseSignedAt, config('app.timezone'));
+            $target = app(ServiceOrderSignatureLinkService::class)->reuseSignature($order, (int) $this->signatureTargetId, (int) Auth::id(), request(), $signedAt, $this->sourceSignatureRevision);
         } catch (ServiceOrderSignatureException $exception) {
             $this->addError('signatureTargetId', $exception->getMessage());
             $this->loadOrder(preserveForm: true);
@@ -576,7 +580,8 @@ class ServiceOrderDetail extends OperationPage
 
         $this->showReuseSignatureModal = false;
         $this->signatureTargetId = null;
-        $this->signatureTargetSearch = '';
+        $this->signatureReuseSignedAt = '';
+        $this->reusableSignatureTargets = [];
         $this->sourceSignatureRevision = null;
         $this->signatureReusePreview = [];
         $this->loadOrder(preserveForm: true);
