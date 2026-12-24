@@ -24,7 +24,9 @@ final class FindServiceOrderPdfAction
             ->icon(Heroicon::DocumentArrowDown)
             ->modalHeading('PDF da ordem de serviço')
             ->modalSubmitActionLabel('Baixar PDF')
-            ->modalSubmitAction(fn (Action $action, array $mountedActions): Action => $action->disabled(! self::find(data_get(collect($mountedActions)->last(), 'data.number'))))
+            ->modalSubmitAction(fn (Action $action, $livewire): Action => $action->disabled(
+                fn (): bool => ! self::find(data_get(collect($livewire->mountedActions)->last(), 'data.number')),
+            ))
             ->schema([
                 TextInput::make('number')
                     ->label('Número da ordem de serviço')

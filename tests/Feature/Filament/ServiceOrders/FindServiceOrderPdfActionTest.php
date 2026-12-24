@@ -66,6 +66,28 @@ class FindServiceOrderPdfActionTest extends TestCase
             ->assertHasActionErrors(['number']);
     }
 
+    #[DataProvider('panels')]
+    public function test_download_button_tracks_the_lookup_result(string $panel, string $page): void
+    {
+        [$company, $user] = $this->preparePanel($panel);
+        ServiceOrder::factory()->create(['company_id' => $company->id, 'number' => '00123', 'created_by' => $user->id]);
+
+        $component = Livewire::test($page)->mountAction('findServiceOrderPdf');
+        $this->assertTrue($component->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+
+        $component->set('mountedActions.0.data.number', '123');
+        $this->assertFalse($component->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+
+        $component->set('mountedActions.0.data.number', 'INEXISTENTE');
+        $this->assertTrue($component->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+
+        $component->set('mountedActions.0.data.number', '00123');
+        $this->assertFalse($component->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+
+        $component->set('mountedActions.0.data.number', '');
+        $this->assertTrue($component->instance()->getMountedAction()->getModalSubmitAction()->isDisabled());
+    }
+
     private function preparePanel(string $panel): array
     {
         /** @var User $user */
