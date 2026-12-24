@@ -153,15 +153,57 @@ final class ServiceOrderSignatureLinkService
         });
     }
 
-    private function persistSignature(ServiceOrder $order, string $name, string $signature, Request $request, ?int $signedBy = null, ?ServiceOrderSignatureLink $link = null): ServiceOrder
+    public function reuseSignature(ServiceOrder $serviceOrder, int $sourceId, int $signedBy, Request $request, bool $replace = false, ?string $expectedSignatureHash = null, ?string $expectedSourceHash = null): ServiceOrder
+    {
+        return DB::transaction(function () use ($serviceOrder, $sourceId, $signedBy, $request, $replace, $expectedSignatureHash, $expectedSourceHash): ServiceOrder {
+            $orders = ServiceOrder::query()->where('company_id', $serviceOrder->company_id)
+                ->whereIn('id', [$serviceOrder->getKey(), $sourceId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $order = $orders->get($serviceOrder->getKey());
+            $source = $orders->get($sourceId);
+
+            if (! $order || ! $source || $source->is($order) || ! $order->customer_id
+                || $source->customer_id !== $order->customer_id || $source->status === State::CANCELLED
+                || blank($source->customer_signature)) {
+                throw new ServiceOrderSignatureException('Selecione uma OS assinada do mesmo cliente e da mesma empresa.');
+            }
+
+            if ($order->status === State::CANCELLED) {
+                throw new ServiceOrderSignatureException('Não é possível assinar uma ordem de serviço cancelada.');
+            }
+
+            $currentHash = filled($order->customer_signature) ? hash('sha256', $order->customer_signature) : null;
+            if ($currentHash !== $expectedSignatureHash) {
+                throw new ServiceOrderSignatureException('A assinatura da OS mudou. Reabra a reutilização para conferir e tentar novamente.', 409);
+            }
+            if ($currentHash !== null && ! $replace) {
+                throw new ServiceOrderSignatureException('Confirme a substituição antes de reutilizar a assinatura.', 409);
+            }
+            if ($expectedSourceHash === null || hash('sha256', $source->customer_signature) !== $expectedSourceHash) {
+                throw new ServiceOrderSignatureException('A assinatura de origem mudou. Selecione a OS novamente para conferir.', 409);
+            }
+
+            return $this->persistSignature($order, $source->customer_signed_by_name, $source->customer_signature, $request, $signedBy, signatureSource: $source);
+        });
+    }
+
+    private function persistSignature(ServiceOrder $order, ?string $name, string $signature, Request $request, ?int $signedBy = null, ?ServiceOrderSignatureLink $link = null, ?ServiceOrder $signatureSource = null): ServiceOrder
     {
         $replacing = filled($order->customer_signature);
-        $signedAt = now();
+        $signedAt = $signatureSource ? $signatureSource->customer_signed_at : now();
         $metadata = [
             'ip' => $request->ip(),
             'user_agent' => Str::limit((string) $request->userAgent(), 1000, ''),
-            'channel' => $link ? 'public_signature_link' : 'operation_panel',
+            'channel' => $signatureSource ? 'operation_signature_reuse' : ($link ? 'public_signature_link' : 'operation_panel'),
         ];
+        if ($signatureSource) {
+            $metadata += [
+                'source_service_order_id' => $signatureSource->id,
+                'source_service_order_number' => $signatureSource->number,
+                'source_signed_at' => $signatureSource->customer_signed_at?->toIso8601String(),
+                'reused_at' => now()->toIso8601String(),
+                'reused_by' => $signedBy,
+            ];
+        }
         $before = [
             'customer_signature_present' => $replacing,
             'customer_signature_hash' => $replacing ? hash('sha256', $order->customer_signature) : null,
@@ -181,16 +223,19 @@ final class ServiceOrderSignatureLinkService
 
         $order->forceFill($data)->save();
         $link?->forceFill(['used_at' => $signedAt])->save();
+        if ($signatureSource) {
+            $order->signatureLinks()->whereNull('used_at')->whereNull('revoked_at')->update(['revoked_at' => now()]);
+        }
 
         app(AuditRecorder::class)->recordModelEvent(
             $order,
-            $replacing ? 'service_order.customer_signature_replaced' : 'service_order.customer_signed',
-            'Ordem de serviço #'.$order->number.($replacing ? ' com assinatura substituída' : ' assinada pelo cliente').($link ? ' via link público' : ' no painel Operation'),
+            $signatureSource ? 'service_order.customer_signature_reused' : ($replacing ? 'service_order.customer_signature_replaced' : 'service_order.customer_signed'),
+            'Ordem de serviço #'.$order->number.($signatureSource ? ' com assinatura reutilizada da OS #'.$signatureSource->number : (($replacing ? ' com assinatura substituída' : ' assinada pelo cliente').($link ? ' via link público' : ' no painel Operation'))),
             $before,
             [
                 'customer_signature_present' => true,
                 'customer_signature_hash' => hash('sha256', $signature),
-                'customer_signed_at' => $signedAt->toIso8601String(),
+                'customer_signed_at' => $signedAt?->toIso8601String(),
                 'customer_signed_by_name' => $name,
             ],
             actorUserId: $signedBy,

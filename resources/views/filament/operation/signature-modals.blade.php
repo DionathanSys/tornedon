@@ -39,6 +39,36 @@
     <x-operation.signature :title="$replaceSignature ? 'Assinar novamente' : 'Assinar agora'" :subtitle="'OS #'.($order['number'] ?? '')" wire:model="signatureData.signature" />
 @endif
 
+@if ($showReuseSignatureModal)
+    <x-mary-modal wire:model="showReuseSignatureModal" title="Reutilizar assinatura" subtitle="Selecione uma OS assinada do mesmo cliente. A data original da assinatura será preservada." box-class="max-w-2xl" class="backdrop-blur-sm">
+        <div class="space-y-4">
+            @if ($this->reusableSignatures)
+                <x-mary-select label="OS de origem" wire:model.live="signatureSourceId" :options="$this->reusableSignatures" placeholder="Selecione uma OS" />
+            @else
+                <p class="text-sm text-base-content/70">Não há outras ordens assinadas disponíveis para este cliente.</p>
+            @endif
+            @error('signatureSourceId')
+                <p class="text-sm text-error">{{ $message }}</p>
+            @enderror
+            @if ($preview = $this->reuseSignaturePreview)
+                <div class="rounded-box border border-base-300 bg-white p-4">
+                    <img src="{{ $preview['image'] }}" alt="Assinatura a reutilizar" class="mx-auto max-h-60 max-w-full object-contain" />
+                </div>
+                <p class="text-sm">{{ $preview['name'] ?: 'Nome não informado' }}</p>
+                <p class="text-xs text-base-content/60">Assinada em {{ $preview['signed_at'] ?: 'Data não informada' }}.</p>
+            @endif
+            @if ($reuseSignatureRevision !== null)
+                <p class="text-sm">Assinatura atual: {{ $order['signed_by_name'] ?: 'Nome não informado' }} · {{ $order['signed_at'] ?: 'Data não informada' }}.</p>
+                <x-mary-checkbox label="Confirmo a substituição da assinatura atual desta OS" wire:model="confirmReuseReplacement" />
+            @endif
+        </div>
+        <x-slot:actions>
+            <x-mary-button label="Cancelar" @click="$wire.showReuseSignatureModal = false" />
+            <x-mary-button label="Reutilizar assinatura" class="btn-primary" wire:click="reuseCustomerSignature" spinner="reuseCustomerSignature" :disabled="! $this->reuseSignaturePreview" />
+        </x-slot:actions>
+    </x-mary-modal>
+@endif
+
 <x-mary-modal wire:model="showSignatureViewModal" title="Assinatura da OS" :subtitle="'OS #'.($order['number'] ?? '')" box-class="max-w-2xl" class="backdrop-blur-sm">
     @if ($signaturePreview)
         <div class="space-y-4">

@@ -20,6 +20,7 @@ use App\Services\ServiceOrderItem\ServiceOrderItemService;
 use App\Support\OperationMoney;
 use App\Support\ServiceOrderOperationalSheet;
 use Filament\Facades\Filament;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\URL;
@@ -73,6 +74,18 @@ class ServiceOrderDetail extends OperationPage
 
     public bool $showSignatureViewModal = false;
 
+    public bool $showReuseSignatureModal = false;
+
+    public ?string $signatureSourceId = null;
+
+    public bool $confirmReuseReplacement = false;
+
+    #[Locked]
+    public ?string $reuseSignatureRevision = null;
+
+    #[Locked]
+    public ?string $sourceSignatureRevision = null;
+
     public array $signatureData = ['name' => '', 'signature' => null];
 
     #[Locked]
@@ -120,6 +133,7 @@ class ServiceOrderDetail extends OperationPage
 
         if ($order && $order->status !== State::CANCELLED) {
             $actions[] = ['label' => filled($order->customer_signature) ? 'Assinar novamente' : 'Assinar agora', 'icon' => 'o-pencil-square', 'method' => 'openSignatureCapture', 'more' => true];
+            $actions[] = ['label' => 'Reutilizar assinatura', 'icon' => 'o-document-duplicate', 'method' => 'openSignatureReuse', 'more' => true];
 
             if (blank($order->customer_signature)) {
                 $actions[] = ['label' => 'Link para assinatura', 'icon' => 'o-link', 'method' => 'generateSignatureLink', 'more' => true];
@@ -489,6 +503,95 @@ class ServiceOrderDetail extends OperationPage
         $this->signaturePreview = [];
         $this->loadOrder(preserveForm: true);
         $this->success('Assinatura salva com sucesso.');
+    }
+
+    public function openSignatureReuse(): void
+    {
+        $order = $this->signatureOrder();
+        $this->resetValidation();
+        $this->signatureSourceId = null;
+        $this->sourceSignatureRevision = null;
+        $this->confirmReuseReplacement = false;
+        $this->reuseSignatureRevision = filled($order->customer_signature) ? hash('sha256', $order->customer_signature) : null;
+        $this->showReuseSignatureModal = true;
+        $this->loadOrder(preserveForm: true);
+    }
+
+    private function reusableSignatureQuery(): Builder
+    {
+        $order = $this->signatureOrder();
+
+        return ServiceOrder::query()->where('company_id', $order->company_id)
+            ->where('customer_id', $order->customer_id)->whereNotNull('customer_id')
+            ->whereKeyNot($order->id)->where('status', '!=', State::CANCELLED->value)
+            ->whereNotNull('customer_signature')->where('customer_signature', '!=', '');
+    }
+
+    #[Computed]
+    public function reusableSignatures(): array
+    {
+        if (! $this->showReuseSignatureModal) {
+            return [];
+        }
+
+        return $this->reusableSignatureQuery()->orderByDesc('customer_signed_at')->get(['id', 'number', 'customer_signed_by_name', 'customer_signed_at'])
+            ->map(fn (ServiceOrder $source): array => ['id' => $source->id, 'name' => 'OS #'.$source->number.' · '.($source->customer_signed_by_name ?: 'Nome não informado').' · '.($source->customer_signed_at?->format('d/m/Y H:i') ?? 'Data não informada')])->all();
+    }
+
+    #[Computed]
+    public function reuseSignaturePreview(): ?array
+    {
+        if (! $this->showReuseSignatureModal || ! $this->signatureSourceId) {
+            return null;
+        }
+        $source = $this->reusableSignatureQuery()->find($this->signatureSourceId);
+
+        return $source ? ['image' => $source->customer_signature, 'name' => $source->customer_signed_by_name, 'signed_at' => $source->customer_signed_at?->format('d/m/Y H:i')] : null;
+    }
+
+    public function updatedSignatureSourceId(): void
+    {
+        $this->resetValidation();
+        unset($this->reuseSignaturePreview);
+        $preview = $this->reuseSignaturePreview;
+        $this->sourceSignatureRevision = $preview ? hash('sha256', $preview['image']) : null;
+    }
+
+    public function reuseCustomerSignature(): void
+    {
+        abort_unless($this->showReuseSignatureModal, 403);
+        $order = $this->signatureOrder();
+        $this->validate([
+            'signatureSourceId' => ['required', 'integer'],
+            'confirmReuseReplacement' => $this->reuseSignatureRevision !== null ? ['accepted'] : ['boolean'],
+        ], [
+            'signatureSourceId.required' => 'Selecione a OS de origem.',
+            'confirmReuseReplacement.accepted' => 'Confirme a substituição da assinatura atual.',
+        ]);
+
+        try {
+            app(ServiceOrderSignatureLinkService::class)->reuseSignature($order, (int) $this->signatureSourceId, (int) Auth::id(), request(), $this->confirmReuseReplacement, $this->reuseSignatureRevision, $this->sourceSignatureRevision);
+        } catch (ServiceOrderSignatureException $exception) {
+            $this->addError('signatureSourceId', $exception->getMessage());
+            $this->loadOrder(preserveForm: true);
+
+            return;
+        } catch (\Throwable $exception) {
+            report($exception);
+            $this->error('Não foi possível reutilizar a assinatura. Tente novamente.');
+
+            return;
+        }
+
+        $this->showReuseSignatureModal = false;
+        $this->signatureSourceId = null;
+        $this->sourceSignatureRevision = null;
+        $this->reuseSignatureRevision = null;
+        $this->confirmReuseReplacement = false;
+        $this->signatureLink = [];
+        $this->signaturePreview = [];
+        $this->loadOrder(preserveForm: true);
+        $this->success('Assinatura reutilizada com sucesso.');
     }
 
     public function viewSignature(): void
