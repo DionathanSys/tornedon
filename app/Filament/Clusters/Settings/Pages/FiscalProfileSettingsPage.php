@@ -4,11 +4,14 @@ namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Enum\FiscalDocument\OperationNature;
 use App\Enum\Tax\CofinsCst;
+use App\Enum\Tax\IbsCbsRegime;
 use App\Enum\Tax\IcmsCst;
 use App\Enum\Tax\PisCst;
 use App\Enum\Tax\TaxRegime;
 use App\Filament\Clusters\Settings\SettingsCluster;
 use App\Models\FiscalProfile;
+use App\Models\FiscalRegimePeriod;
+use App\Services\Fiscal\FiscalRegimePeriodService;
 use BackedEnum;
 use Filament\Facades\Filament;
 use Filament\Forms;
@@ -18,6 +21,9 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use UnitEnum;
 
 class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
@@ -41,6 +47,66 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
 
     public ?array $data = [];
 
+    public array $periodData = [];
+
+    #[Locked]
+    public ?int $editingPeriodId = null;
+
+    #[Computed]
+    public function savedProfile(): ?FiscalProfile
+    {
+        $company = Filament::getTenant();
+
+        return $company->fiscalProfile()->with(['regimePeriods' => fn ($query) => $query
+            ->where('company_id', $company->id)->orderByDesc('valid_from')])->first();
+    }
+
+    public function regimeForm(Schema $schema): Schema
+    {
+        return $schema->statePath('periodData')->columns(2)->components([
+            Forms\Components\Select::make('ibs_cbs_regime')
+                ->label('Recolhimento de IBS e CBS')->required()->columnSpanFull()
+                ->options(function () {
+                    $profile = $this->savedProfile;
+                    $regime = $this->editingPeriodId ? $profile?->regimePeriods->find($this->editingPeriodId)?->tax_regime : $profile?->tax_regime;
+
+                    return IbsCbsRegime::optionsFor($regime);
+                })->live(),
+            Forms\Components\DatePicker::make('valid_from')->label('Início')->minDate('2027-01-01')->required(),
+            Forms\Components\DatePicker::make('valid_until')->label('Fim (inclusive)')->afterOrEqual('valid_from')
+                ->helperText('Deixe em branco se não houver data final.'),
+            Forms\Components\Textarea::make('notes')->label('Fundamento ou observações')->rows(2)->maxLength(1000)
+                ->required(fn (Get $get) => $get('ibs_cbs_regime') === IbsCbsRegime::IBS_REGULAR_CBS_DAS->value)
+                ->columnSpanFull(),
+        ]);
+    }
+
+    public function editPeriod(?int $id = null): void
+    {
+        $period = $id === null ? null : FiscalRegimePeriod::whereBelongsTo(Filament::getTenant())->findOrFail($id);
+        $this->editingPeriodId = $id;
+        $this->resetValidation();
+        $this->regimeForm->fill($period?->attributesToArray() ?? []);
+    }
+
+    public function savePeriod(FiscalRegimePeriodService $service): void
+    {
+        $data = $this->regimeForm->getState();
+        try {
+            $service->save(Filament::getTenant(), Filament::auth()->user(), $data, $this->editingPeriodId);
+        } catch (ValidationException $exception) {
+            foreach ($exception->errors() as $field => $messages) {
+                $this->addError('periodData.'.$field, $messages[0]);
+            }
+
+            return;
+        }
+
+        unset($this->savedProfile);
+        $this->editPeriod();
+        Notification::make()->title('Vigência de IBS/CBS salva.')->success()->send();
+    }
+
     public static function canAccess(): bool
     {
         return static::rolePageAllowed();
@@ -48,9 +114,8 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
 
     public function mount(): void
     {
-        $companyId = Filament::getTenant()?->id;
-
-        $profile = FiscalProfile::where('company_id', $companyId)->first();
+        $profile = $this->savedProfile;
+        $this->regimeForm->fill();
 
         $this->form->fill([
             'tax_regime' => $profile?->tax_regime?->value,
@@ -593,6 +658,7 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
             ->body('As configurações do perfil fiscal foram atualizadas.')
             ->success()
             ->send();
+        unset($this->savedProfile);
     }
 
     /**

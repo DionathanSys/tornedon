@@ -765,6 +765,11 @@ class BuildNfePayloadActionTest extends TestCase
             'included_in_total' => true,
             'tax_data' => [],
             'fiscal_snapshot' => [
+                'cst_ibs_cbs' => '000',
+                'classificacao_tributaria_ibs_cbs' => '000001',
+                'aliquota_ibs_estadual' => 0.05,
+                'aliquota_ibs_municipal' => 0.05,
+                'aliquota_cbs' => 1,
                 'cfop' => '5102',
                 'cst_icms' => '00',
                 'aliquota_icms' => 18,
@@ -783,6 +788,12 @@ class BuildNfePayloadActionTest extends TestCase
         $this->assertSame(85.0, (float) data_get($payload, 'itens.0.imposto.icms.valor_base_calculo'));
         $this->assertSame(85.0, (float) data_get($payload, 'itens.0.imposto.pis.valor_base_calculo'));
         $this->assertSame(85.0, (float) data_get($payload, 'itens.0.imposto.cofins.valor_base_calculo'));
+        $group = data_get($payload, 'itens.0.imposto.ibs_cbs.grupo_ibs_cbs');
+        $this->assertSame('85.00', $group['valor_base_calculo']);
+        $this->assertSame('0.04', $group['ibs_estadual']['valor']);
+        $this->assertSame('0.04', $group['ibs_municipal']['valor']);
+        $this->assertSame('0.08', $group['valor_total_ibs']);
+        $this->assertSame('0.85', $group['cbs']['valor']);
     }
 
     public function test_it_normalizes_freight_data_before_sending_payload(): void

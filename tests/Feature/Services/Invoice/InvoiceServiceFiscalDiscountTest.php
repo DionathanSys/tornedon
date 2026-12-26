@@ -1026,6 +1026,74 @@ class InvoiceServiceFiscalDiscountTest extends TestCase
     /**
      * @return array{Company, Partner, Invoice}
      */
+    public function test_simples_invoice_keeps_requisition_lines_and_consolidates_only_services_after_discount(): void
+    {
+        $user = User::factory()->create();
+        [$company, $customer, $invoice] = $this->createInvoiceContext($user);
+        $company->fiscalProfile->update([
+            'tax_regime' => TaxRegime::SIMPLES_NACIONAL,
+            'allow_unconditional_discount_nfse' => true,
+        ]);
+        $owner = ['company_id' => $company->id, 'created_by' => $user->id];
+        $source = $owner + ['customer_id' => $customer->id, 'invoice_id' => $invoice->id];
+        $product = Product::create($owner + [
+            'product_code' => 'P-01', 'name' => 'Rolamento', 'unit' => Unit::UN->value,
+            'origin_sale_price' => OriginSalePrice::FREE->value, 'sale_price_value' => 100, 'is_active' => true,
+        ]);
+        ProductTax::create([
+            'product_id' => $product->id, 'created_by' => $user->id,
+            'product_origin' => Origin::NACIONAL->value, 'ncm_code' => '84821010',
+        ]);
+        $maintenance = Service::create($owner + [
+            'service_code' => 'S-01', 'name' => 'Manutenção', 'price' => 100, 'tax_rate' => 5,
+            'municipal_tax_code' => '14.01', 'nbs_code' => '123456789', 'is_active' => true,
+        ]);
+
+        $lines = [];
+        foreach ([1, 2] as $number) {
+            $requisition = Requisition::create($source + [
+                'number' => "REQ-{$number}", 'sale_date' => today(),
+                'status' => RequisitionStatus::CLOSED, 'stock_consumed' => false,
+            ]);
+            $line = ['quantity' => $number, 'unit_price' => 100, 'created_by' => $user->id];
+            $lines[] = RequisitionItem::create($line + [
+                'requisition_id' => $requisition->id, 'product_id' => $product->id,
+                'unit_of_measure' => Unit::UN->value,
+            ])->id;
+            $order = ServiceOrder::create($source + [
+                'number' => "OS-{$number}", 'order_date' => today(), 'status' => ServiceOrderState::CLOSED,
+                'priority' => ServiceOrderPriority::NORMAL, 'type' => ServiceOrderType::MAINTENANCE,
+            ]);
+            ServiceOrderItem::create($line + ['service_order_id' => $order->id, 'service_id' => $maintenance->id]);
+        }
+
+        $this->applyClosingDiscount($invoice, $user, 60);
+        $service = app(InvoiceService::class);
+        $nfe = $service->createFiscalDocument($invoice->fresh(), [
+            'document_type' => DocumentModel::NFE->value,
+            'operation_nature' => OperationNature::VENDA_DENTRO_ESTADO->value,
+            'operation_type' => OperationType::SAIDA->value, 'issue_purpose' => IssuePurpose::NORMAL->value,
+            'is_final_consumer' => true, 'buyer_presence_indicator' => BuyerPresenceIndicator::OUTROS->value,
+            'freight_data' => ['modalidade_frete' => FreightModality::SEM_FRETE->value],
+            'issued_at' => today()->toDateString(), 'movement_at' => today()->toDateString(),
+        ], $user->id);
+        $this->assertNotNull($nfe, $service->getMessage());
+        $this->assertEqualsCanonicalizing($lines, $nfe->items->pluck('requisition_item_id')->all());
+        $this->assertEquals(300, $nfe->items->sum('total_price'));
+        $this->assertEquals(30, $nfe->items->sum('discount_amount'));
+
+        $nfse = $service->createFiscalDocument($invoice->fresh(), [
+            'document_type' => DocumentModel::NFSE->value, 'nfse_model' => NfseModel::NACIONAL->value,
+            'issued_at' => today()->toDateString(),
+        ], $user->id);
+        $this->assertNotNull($nfse, $service->getMessage());
+        $item = $nfse->items->sole();
+        $this->assertSame($maintenance->id, $item->service_id);
+        $this->assertEquals(300, $item->total_price);
+        $this->assertEquals(30, $item->discount_amount);
+        $this->assertEquals(540, $invoice->fresh()->total_amount);
+    }
+
     private function createInvoiceContext(User $user): array
     {
         $company = Company::query()->create([

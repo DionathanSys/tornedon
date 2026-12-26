@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enum\Tax\TaxRegime;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Log;
 
 class FiscalProfile extends Model
@@ -82,6 +83,11 @@ class FiscalProfile extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function regimePeriods(): HasMany
+    {
+        return $this->hasMany(FiscalRegimePeriod::class);
     }
 
     public function createdBy(): BelongsTo
