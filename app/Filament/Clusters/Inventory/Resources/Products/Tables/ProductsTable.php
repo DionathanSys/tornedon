@@ -29,6 +29,10 @@ class ProductsTable
         return $table
             ->modifyQueryUsing(fn (Builder $query) => $query->with('stock'))
             ->columns([
+                TextColumn::make('fiscalRevenueCategory.name')->label('Enquadramento fiscal')
+                    ->placeholder('Padrão da empresa')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('ibs_cbs_classification_code')->label('cClassTrib específico')
+                    ->placeholder('Regra fiscal')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('product_code')
                     ->label('Código')
                     ->searchable()
@@ -154,12 +158,15 @@ class ProductsTable
                     ->multiple()
                     ->native(false),
                 TrashedFilter::make(),
+                TernaryFilter::make('fiscal_revenue_category_id')->label('Enquadramento específico')->nullable()
+                    ->trueLabel('Com exceção')->falseLabel('Usa padrão da empresa'),
             ])
             ->recordActions([
                 EditAction::make()
                     ->iconButton(),
             ])
             ->toolbarActions([
+                \App\Filament\Support\Actions\AssignFiscalRevenueCategoryAction::make('product'),
                 CreateAction::make()
                     ->label('Produto')
                     ->icon(Heroicon::Plus)

@@ -5,6 +5,8 @@ namespace App\Filament\Clusters\Settings\Pages;
 use App\Enum\FiscalDocument\OperationNature;
 use App\Enum\Tax\CofinsCst;
 use App\Enum\Tax\IbsCbsRegime;
+use App\Enum\Tax\FiscalActivity;
+use App\Filament\Schemas\FiscalRevenueFields;
 use App\Enum\Tax\IcmsCst;
 use App\Enum\Tax\PisCst;
 use App\Enum\Tax\TaxRegime;
@@ -12,6 +14,7 @@ use App\Filament\Clusters\Settings\SettingsCluster;
 use App\Models\FiscalProfile;
 use App\Models\FiscalRegimePeriod;
 use App\Services\Fiscal\FiscalRegimePeriodService;
+use App\Services\Fiscal\FiscalRevenueAssignmentService;
 use BackedEnum;
 use Filament\Facades\Filament;
 use Filament\Forms;
@@ -48,6 +51,35 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
     public ?array $data = [];
 
     public array $periodData = [];
+
+    public array $defaultsData = [];
+
+    public function defaultsForm(Schema $schema): Schema
+    {
+        $fields = [];
+        foreach (FiscalActivity::cases() as $activity) {
+            $fields[] = FiscalRevenueFields::categorySelect($activity->itemType(), $activity->profileField(), $activity)
+                ->placeholder('Não configurado');
+        }
+
+        return $schema->statePath('defaultsData')->columns(2)->components($fields);
+    }
+
+    public function saveDefaults(FiscalRevenueAssignmentService $service): void
+    {
+        $data = $this->defaultsForm->getState();
+        try {
+            $service->saveDefaults(Filament::getTenant(), Filament::auth()->user(), $data);
+        } catch (ValidationException $exception) {
+            foreach ($exception->errors() as $field => $messages) {
+                $this->addError('defaultsData.'.$field, $messages[0]);
+            }
+
+            return;
+        }
+        unset($this->savedProfile);
+        Notification::make()->title('Enquadramentos padrões salvos.')->success()->send();
+    }
 
     #[Locked]
     public ?int $editingPeriodId = null;
@@ -116,6 +148,7 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
     {
         $profile = $this->savedProfile;
         $this->regimeForm->fill();
+        $this->defaultsForm->fill($profile?->attributesToArray() ?? []);
 
         $this->form->fill([
             'tax_regime' => $profile?->tax_regime?->value,

@@ -8,6 +8,7 @@ use App\Enum\Product\Unit;
 use App\Models\CompanyPreference;
 use App\Models\Product;
 use App\Services\Product\ProductPricingService;
+use App\Services\Fiscal\FiscalRevenueAssignmentValidator;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +25,7 @@ class ProductValidator
         $itemTypeValues = array_map(fn ($t) => $t->value, ItemType::cases());
 
         return [
+            ...FiscalRevenueAssignmentValidator::itemRules(true),
             'description' => 'nullable|string|max:1000',
             'category_id' => 'nullable|integer|exists:categories,id',
             'is_active' => 'nullable|boolean',

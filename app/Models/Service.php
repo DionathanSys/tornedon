@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\MoneyCast;
 use App\Enum\Tax\IssExigibility;
+use App\Models\Concerns\HasFiscalRevenueAssignment;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +13,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Service extends Model
 {
     use HasFactory, SoftDeletes;
+    use HasFiscalRevenueAssignment;
 
     protected $fillable = [
         'service_code',
@@ -38,6 +40,9 @@ class Service extends Model
         'created_by',
         'updated_by',
         'company_id',
+        'fiscal_revenue_category_id',
+        'ibs_cbs_classification_code',
+        'ibs_cbs_operation_code',
     ];
 
     protected $casts = [

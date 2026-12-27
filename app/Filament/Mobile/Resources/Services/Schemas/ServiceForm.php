@@ -4,6 +4,7 @@ namespace App\Filament\Mobile\Resources\Services\Schemas;
 
 use App\Enum\Tax\IssExigibility;
 use App\Filament\Components\HelpPopover;
+use App\Filament\Schemas\FiscalRevenueFields;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Textarea;
@@ -19,6 +20,7 @@ class ServiceForm
     {
         return $schema
             ->components([
+                FiscalRevenueFields::section('service'),
                 TextInput::make('service_code')
                     ->label('Código')
                     ->readOnly()

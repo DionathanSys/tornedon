@@ -21,6 +21,10 @@ class ServicesTable
     {
         return $table
             ->columns([
+                TextColumn::make('fiscalRevenueCategory.name')->label('Enquadramento fiscal')
+                    ->placeholder('Padrão da empresa')->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('ibs_cbs_classification_code')->label('cClassTrib específico')
+                    ->placeholder('Regra fiscal')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('service_code')
                     ->label('Código')
                     ->searchable()
@@ -115,6 +119,8 @@ class ServicesTable
                     ->falseLabel('Apenas que não requerem aprovação')
                     ->native(false),
                 TrashedFilter::make(),
+                TernaryFilter::make('fiscal_revenue_category_id')->label('Enquadramento específico')->nullable()
+                    ->trueLabel('Com exceção')->falseLabel('Usa padrão da empresa'),
             ])
             ->recordActions([
                 DuplicateServiceAction::make()
@@ -123,6 +129,7 @@ class ServicesTable
                     ->iconButton(),
             ])
             ->toolbarActions([
+                \App\Filament\Support\Actions\AssignFiscalRevenueCategoryAction::make('service'),
                 CreateAction::make()
                     ->icon(Heroicon::Plus)
                     ->label('Serviço')

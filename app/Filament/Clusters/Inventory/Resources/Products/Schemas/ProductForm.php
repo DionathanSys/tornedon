@@ -8,6 +8,7 @@ use App\Enum\Product\OriginSalePrice;
 use App\Enum\Product\Unit;
 use App\Filament\Components\NcmCodeInput;
 use App\Filament\Schemas\ProductPricingSettings;
+use App\Filament\Schemas\FiscalRevenueFields;
 use App\Models\Category;
 use App\Models\Product;
 use Filament\Facades\Filament;
@@ -302,9 +303,10 @@ class ProductForm
                             ]),
                         Tab::make('Impostos')
                             ->icon(Heroicon::CurrencyDollar)
-                            ->visibleOn('edit')
                             ->schema([
+                                FiscalRevenueFields::section('product'),
                                 Section::make('Tributação')
+                                    ->visibleOn('edit')
                                     ->columns([
                                         'sm' => 1,
                                         'md' => 4,

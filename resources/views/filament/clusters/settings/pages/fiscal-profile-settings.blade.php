@@ -30,6 +30,17 @@
             <p>Salve o perfil fiscal abaixo antes de cadastrar uma vigência.</p>
         @endif
     </x-filament::section>
+    <x-filament::section heading="Enquadramentos tributários padrões">
+        @if ($profile?->is_active)
+            <form wire:submit="saveDefaults" class="space-y-4">
+                <p class="text-sm">Cadastre os enquadramentos em Configurações → Enquadramentos tributários. Estes padrões atendem aos itens sem exceção específica.</p>
+                {{ $this->defaultsForm }}
+                <x-filament::button type="submit" wire:loading.attr="disabled">Salvar padrões</x-filament::button>
+            </form>
+        @else
+            <p>Salve o perfil fiscal antes de definir os padrões.</p>
+        @endif
+    </x-filament::section>
     <form wire:submit="save">
         {{ $this->form }}
 

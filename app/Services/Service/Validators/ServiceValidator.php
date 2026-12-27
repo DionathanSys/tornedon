@@ -4,6 +4,7 @@ namespace App\Services\Service\Validators;
 
 use App\Enum\Product\Unit;
 use App\Enum\Tax\IssExigibility;
+use App\Services\Fiscal\FiscalRevenueAssignmentValidator;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -19,6 +20,7 @@ class ServiceValidator
         $issValues = array_map(fn ($e) => $e->value, IssExigibility::cases());
 
         return [
+            ...FiscalRevenueAssignmentValidator::itemRules(false),
             'description' => 'nullable|string|max:2000',
             'cost' => 'nullable|numeric|min:0',
             'category' => 'nullable|string|max:255',

@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Enum\Tax\IbsCbsRegime;
+use App\Enum\Tax\FiscalActivity;
 use App\Filament\Concerns\AuthorizesCompanyPermission;
 use App\Models\FiscalEffectiveRate;
 use App\Models\FiscalRegimePeriod;
@@ -77,6 +78,9 @@ class FiscalRevenueSettingsPage extends Page
                 ->options(['product' => 'Produtos', 'service' => 'Serviços']),
             TextInput::make('activity_type')->label('Atividade')->required()->maxLength(60)
                 ->datalist(['Revenda', 'Fabricação própria', 'Fabricação sob encomenda', 'Prestação de serviços']),
+            Select::make('activity_scope')->label('Aplicação fiscal permitida')
+                ->options(fn (Get $get) => FiscalActivity::options($get('item_type') ?? ''))
+                ->placeholder('Qualquer atividade deste tipo')->nullable()->columnSpanFull(),
             Select::make('simples_annex')->label('Anexo do Simples')->options(collect(['I', 'II', 'III', 'IV', 'V'])->mapWithKeys(fn ($v) => [$v => $v])->all()),
             TextInput::make('simples_activity_code')->label('Código da atividade (cAtvSN)')->maxLength(4)
                 ->visible(fn (Get $get) => $get('item_type') === 'service'),

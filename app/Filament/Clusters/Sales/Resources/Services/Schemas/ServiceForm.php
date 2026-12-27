@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Sales\Resources\Services\Schemas;
 
 use App\Enum\Tax\IssExigibility;
 use App\Filament\Components\HelpPopover;
+use App\Filament\Schemas\FiscalRevenueFields;
 use App\Models\CompanyPreference;
 use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Select;
@@ -165,6 +166,8 @@ class ServiceForm
                             ->native(false)
                             ->searchable(),
                     ]),
+
+                FiscalRevenueFields::section('service'),
 
                 Section::make('Informacões Adicionais')
                     ->columns([

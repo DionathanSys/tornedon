@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class FiscalRevenueCategory extends Model
 {
-    protected $fillable = ['code', 'name', 'item_type', 'activity_type', 'simples_annex', 'simples_activity_code', 'description', 'is_active'];
+    protected $fillable = ['code', 'name', 'item_type', 'activity_type', 'activity_scope', 'simples_annex', 'simples_activity_code', 'description', 'is_active'];
 
     protected $casts = ['is_active' => 'boolean'];
 

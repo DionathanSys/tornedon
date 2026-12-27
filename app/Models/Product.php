@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Casts\MoneyCast;
 use App\Enum\Product\OriginSalePrice;
 use App\Enum\Product\Unit;
+use App\Enum\Tax\FiscalActivity;
+use App\Models\Concerns\HasFiscalRevenueAssignment;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -16,6 +18,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Product extends Model
 {
     use HasFactory, SoftDeletes;
+    use HasFiscalRevenueAssignment;
 
     protected $fillable = [
         'product_code',
@@ -44,9 +47,13 @@ class Product extends Model
         'created_by',
         'updated_by',
         'company_id',
+        'fiscal_revenue_category_id',
+        'fiscal_activity',
+        'ibs_cbs_classification_code',
     ];
 
     protected $casts = [
+        'fiscal_activity' => FiscalActivity::class,
         'is_active' => 'boolean',
         'has_st' => 'boolean',
         'is_custom_manufacturing' => 'boolean',

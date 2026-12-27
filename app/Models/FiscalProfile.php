@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enum\Tax\TaxRegime;
+use App\Services\Fiscal\FiscalRevenueAssignmentValidator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -53,6 +54,10 @@ class FiscalProfile extends Model
         'is_active',
         'created_by',
         'updated_by',
+        'default_resale_category_id',
+        'default_manufacturing_category_id',
+        'default_custom_manufacturing_category_id',
+        'default_service_category_id',
     ];
 
     protected $casts = [
@@ -75,6 +80,11 @@ class FiscalProfile extends Model
         'taxpayer_observations_default' => 'array',
         'tax_observations_default' => 'array',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(fn (self $profile) => app(FiscalRevenueAssignmentValidator::class)->validateDefaults($profile));
+    }
 
     /* ==============================
      |  Relationships

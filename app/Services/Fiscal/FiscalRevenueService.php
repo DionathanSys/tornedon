@@ -2,6 +2,7 @@
 
 namespace App\Services\Fiscal;
 
+use App\Enum\Tax\FiscalActivity;
 use App\Enum\Tax\IbsCbsRegime;
 use App\Models\Company;
 use App\Models\FiscalEffectiveRate;
@@ -36,6 +37,7 @@ final class FiscalRevenueService
                 'name' => ['required', 'string', 'max:120'],
                 'item_type' => ['required', 'in:product,service'],
                 'activity_type' => ['required', 'string', 'max:60'],
+                'activity_scope' => ['nullable', Rule::in(array_keys(FiscalActivity::options($data['item_type'] ?? '')))],
                 'simples_annex' => ['nullable', 'in:I,II,III,IV,V'],
                 'simples_activity_code' => ['nullable', 'prohibited_unless:item_type,service', 'regex:/^[0-9]{1,4}$/'],
                 'description' => ['nullable', 'string', 'max:1000'],
@@ -47,7 +49,7 @@ final class FiscalRevenueService
             }
             $category->company()->associate($company);
             $category->fill($values);
-            if ($category->exists && $category->isDirty(['item_type', 'simples_annex', 'simples_activity_code', 'activity_type']) && $category->rates()->exists()) {
+            if ($category->exists && $category->isDirty(['item_type', 'simples_annex', 'simples_activity_code', 'activity_type', 'activity_scope']) && $this->isCategoryUsed($category)) {
                 throw ValidationException::withMessages(['activity_type' => 'Há alíquotas vinculadas. Crie outro enquadramento para alterar a classificação.']);
             }
             $category->save();
@@ -56,6 +58,24 @@ final class FiscalRevenueService
 
             return $category;
         });
+    }
+
+    private function isCategoryUsed(FiscalRevenueCategory $category): bool
+    {
+        if ($category->rates()->exists()) {
+            return true;
+        }
+        foreach (['products', 'services'] as $table) {
+            if (DB::table($table)->where('fiscal_revenue_category_id', $category->id)->exists()) {
+                return true;
+            }
+        }
+
+        return DB::table('fiscal_profiles')->where(function ($query) use ($category) {
+            foreach (FiscalActivity::cases() as $activity) {
+                $query->orWhere($activity->profileField(), $category->id);
+            }
+        })->exists();
     }
 
     public function saveRate(Company $company, User $actor, int $categoryId, array $data, ?int $id = null): FiscalEffectiveRate
