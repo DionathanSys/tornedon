@@ -180,9 +180,9 @@ class StockMovementsTable
             ->persistSortInSession()
             ->persistFiltersInSession()
             ->persistSearchInSession()
-            ->columnManagerColumns(4)
+            ->columnManagerColumns(['default' => 1, 'md' => 4])
             ->columnManagerLayout(ColumnManagerLayout::Modal)
-            ->columnManagerWidth(Width::ExtraLarge)
+            ->columnManagerWidth(Width::FiveExtraLarge)
             ->columnManagerMaxHeight('400px');
     }
 
