@@ -10,6 +10,8 @@ use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentItem;
 use App\Services\Fiscal\NfeConfigService;
+use App\Services\Fiscal\NfeRtcDocumentService;
+use App\Services\Fiscal\NfeRtcTaxAdapter;
 use App\Services\Fiscal\NfseConfigService;
 use App\Services\FiscalDocument\Resolvers\FiscalEmissionScenarioResolver;
 use App\Services\FiscalDocument\Resolvers\NfseEmissionCityResolver;
@@ -70,6 +72,9 @@ class FiscalEmissionPreflightService
 
         try {
             app(InvoiceServiceCompatibilityService::class)->ensureForDocument($document);
+            if (NfeRtcDocumentService::applies($document)) {
+                app(NfeRtcDocumentService::class)->ensureReady($document);
+            }
         } catch (ValidationException $exception) {
             $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
@@ -204,7 +209,8 @@ class FiscalEmissionPreflightService
 
         if ($normalizedItems !== [] && $document->company !== null && $document->customer !== null) {
             try {
-                FiscalProfileValidator::validateItemsTaxCompatibility((int) $document->company_id, $normalizedItems);
+                FiscalProfileValidator::validateItemsTaxCompatibility((int) $document->company_id, $normalizedItems,
+                    NfeRtcDocumentService::applies($document) ? TaxRegime::tryFrom((string) $document->tax_regime_used) : null);
 
                 $issuerUf = (string) Arr::get($document->company->address ?? [], 'state', '');
                 $recipientUf = (string) ($document->customer->resolveAddressForCompany($document->company_id)?->state ?? '');
@@ -412,12 +418,14 @@ class FiscalEmissionPreflightService
             return [];
         }
 
-        return $items->values()->map(function (FiscalDocumentItem $item, int $index) use (&$errors): array {
+        $rtc = NfeRtcDocumentService::applies($document);
+
+        return $items->values()->map(function (FiscalDocumentItem $item, int $index) use (&$errors, $rtc): array {
             $itemErrors = [];
             $taxData = is_array($item->tax_data) ? $item->tax_data : [];
             $fiscalSnapshot = is_array($item->fiscal_snapshot) ? $item->fiscal_snapshot : [];
 
-            if (($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
+            if (! $rtc && ($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
                 try {
                     $taxData = array_replace_recursive(
                         $taxData,
@@ -467,11 +475,11 @@ class FiscalEmissionPreflightService
                 $itemErrors["{$prefix}.product_origin"][] = 'Origem do produto obrigatória.';
             }
 
-            foreach ([
+            foreach (($rtc ? ['icms' => 'ICMS'] : [
                 'icms' => 'ICMS',
                 'pis' => 'PIS',
                 'cofins' => 'COFINS',
-            ] as $path => $label) {
+            ]) as $path => $label) {
                 if (blank(data_get($taxData, "imposto.{$path}.situacao_tributaria"))) {
                     $itemErrors["{$prefix}.tax_data.imposto.{$path}.situacao_tributaria"][] = "{$label} obrigatório para emissão.";
                 }
@@ -483,7 +491,13 @@ class FiscalEmissionPreflightService
                 $ibsCbs = null;
             }
 
-            if (is_array($ibsCbs) && $ibsCbs !== []) {
+            if ($rtc) {
+                try {
+                    app(NfeRtcTaxAdapter::class)->validateGroup($ibsCbs ?? []);
+                } catch (ValidationException $exception) {
+                    $itemErrors["{$prefix}.tax_data.imposto.ibs_cbs"] = $exception->validator->errors()->all();
+                }
+            } elseif (is_array($ibsCbs) && $ibsCbs !== []) {
                 foreach ($this->requiredIbsCbsFields() as $field => $label) {
                     if (blank(data_get($ibsCbs, $field))) {
                         $itemErrors["{$prefix}.tax_data.imposto.ibs_cbs.{$field}"][] = "IBS/CBS incompleto: {$label}.";

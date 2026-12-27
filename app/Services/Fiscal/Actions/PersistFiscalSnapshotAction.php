@@ -6,6 +6,7 @@ use App\Domain\DTO\Fiscal\FiscalDecisionDTO;
 use App\Models\FiscalDocument;
 use App\Models\FiscalProfile;
 use App\Services\Fiscal\FiscalDecimal;
+use App\Services\Fiscal\NfeRtcTaxAdapter;
 use App\Support\Fiscal\FiscalItemAmounts;
 use App\Traits\HandlesActionResponse;
 use Illuminate\Support\Facades\DB;
@@ -79,7 +80,9 @@ class PersistFiscalSnapshotAction
                             }
                         }
                         $document->update(['fiscal_profile_id' => $rtc['profile_id'], 'tax_regime_used' => $rtc['tax_regime']]);
-                        // RTC is internal memory in phase 05. No unverified provider groups are emitted.
+                        if (($rtc['transition'] ?? null) !== null && $rtc['regime'] !== 'ibs_regular_cbs_das') {
+                            $updateData['tax_data'] = app(NfeRtcTaxAdapter::class)->taxData($rtc);
+                        }
                         $updateData['cfop_code'] = $decision->cfop;
                         $item->update($updateData);
 

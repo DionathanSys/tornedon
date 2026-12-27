@@ -6,6 +6,7 @@ use App\Enum\FiscalDocument\NfeStatus;
 use App\Enum\FiscalDocument\Status;
 use App\Jobs\ProcessQueuedNfeEmissionJob;
 use App\Models\FiscalDocument;
+use App\Services\Fiscal\NfeRtcDocumentService;
 use App\Services\FiscalDocument\Actions\CancelNfeAction;
 use App\Services\FiscalDocument\Actions\ConsultNfeAction;
 use App\Services\FiscalDocument\Actions\CorrectNfeAction;
@@ -14,6 +15,7 @@ use App\Services\FiscalDocument\Actions\PrintNfePreviewAction;
 use App\Services\FiscalDocument\Actions\SaveFiscalDocumentErrorAction;
 use App\Traits\HandlesServiceResponse;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Serviço de orquestração da integração NF-e com a API IntegraNotas.
@@ -80,6 +82,8 @@ class NfeDocumentService
                 return false;
             }
 
+            app(NfeRtcDocumentService::class)->prepareMissingMemory($doc);
+
             $preflightService = app(FiscalEmissionPreflightService::class);
             $preflight = $preflightService->validateForQueue($doc);
 
@@ -130,6 +134,11 @@ class NfeDocumentService
 
             return true;
 
+        } catch (ValidationException $e) {
+            $this->setError(collect($e->errors())->flatten()->first() ?: $e->getMessage(), $e->errors());
+            $this->persistActionError($doc, 'emitir', $this->getMessageUser(), ['erros' => $e->errors()]);
+
+            return false;
         } catch (\Exception $e) {
             $this->setError('Erro ao enfileirar emissão da NF-e: '.$e->getMessage());
 

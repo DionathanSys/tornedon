@@ -1,6 +1,6 @@
 # Reforma tributária 2027 — continuidade
 
-Ponto de passagem: fase 06 implementada e testada; próxima execução: **fase 07 — adequação efetiva da NF-e/validações/payload**. A fase 04 está no commit `d0678985` e a fase 05 no `d3000424`; esta atualização acompanha o commit da fase 06. Conferir `git status` e `git log` antes de continuar. Os bloqueios contratuais das fases 05/08 continuam descritos abaixo.
+Ponto de passagem: fase 07 implementada e testada nos tratamentos suportados de NF-e; próxima execução: **fase 08 — adequação efetiva da NFS-e/RTC**. Fase 04: `d0678985`; fase 05: `d3000424`; fase 06: `8c8696a2`; esta atualização acompanha o commit da fase 07. Conferir `git status` e `git log` antes de continuar. Regime misto, totalização regular vinculada à fatura e demais bloqueios reais estão descritos abaixo.
 
 ## Objetivo e decisões definitivas do usuário
 
@@ -19,19 +19,19 @@ Ponto de passagem: fase 06 implementada e testada; próxima execução: **fase 0
 | 00 | Diagnóstico, contratos e regressões | Realizado localmente; pendências externas continuam |
 | 01 | Perfil e histórico de regimes IBS/CBS | Implementado |
 | 02 | Enquadramentos e percentuais por vigência | Implementado |
-| 03 | Catálogo CST/cClassTrib e origem dos parâmetros | Estrutura de NF-e implementada; novo caminho ainda não conectado à emissão |
+| 03 | Catálogo CST/cClassTrib e origem dos parâmetros | Estrutura conectada à NF-e nos tratamentos suportados; especiais pendentes |
 | 04 | Padrões, exceções, origem produtiva e lote | Implementado e testado |
 | 05 | Determinação e cálculo dos impostos | Motor interno NF-e implementado/testado; NFS-e e tratamentos especiais com bloqueios explícitos |
 | 06 | Compatibilidade das OS na confirmação | Implementado/testado; revalidação na geração, fila e envio |
-| 07 | Adequação efetiva da NF-e/validações/payload | **Próxima fase** |
-| 08 | Adequação efetiva da NFS-e/RTC | Pendente |
+| 07 | Adequação efetiva da NF-e/validações/payload | Conectado/testado: SN, regular avulsa e tratamentos sem cálculo; limites abaixo |
+| 08 | Adequação efetiva da NFS-e/RTC | **Próxima fase** |
 | 09 | Prontidão fiscal, memória de cálculo e UX | Pendente |
 | 10 | Preparação/migração das empresas existentes | Pendente |
 | 11 | Homologação com provedor, XML e contador | Pendente |
 
 Não confundir formulários e serviços de resolução disponíveis com emissão de 2027 homologada.
 
-Estimativa indicativa de desenvolvimento: **cerca de 55%**, considerando as etapas 00–06 entregues com as limitações registradas nas fases 00/03/05. As etapas não têm pesos formais; esse percentual não mede prontidão para produção ou homologação.
+Estimativa indicativa de desenvolvimento: **cerca de 65%**, considerando as etapas 00–07 entregues nos respectivos escopos suportados e as limitações registradas. As etapas não têm pesos formais; esse percentual não mede prontidão para produção ou homologação.
 
 ### Commits anteriores
 
@@ -39,7 +39,8 @@ Estimativa indicativa de desenvolvimento: **cerca de 55%**, considerando as etap
 - `b019c82d`: fase 02, enquadramentos e alíquotas.
 - `cd4108da`: fase 03, classificações e regras.
 - Os três foram enviados para `origin/main`. Fase 04: `d0678985`. Consultar o Git para verificar se houve push posterior.
-- Fase 05: `d3000424` — motor interno de determinação/cálculo IBS/CBS. Commit criado nesta execução, sem push.
+- Fase 05: `d3000424` — motor interno de determinação/cálculo IBS/CBS.
+- Fase 06: `8c8696a2` — compatibilidade fiscal das OS no faturamento. Commit criado nesta execução, sem push.
 
 ## Fluxo do Tornedon que deve ser preservado
 
@@ -69,6 +70,9 @@ Todos os serviços fiscais abaixo ficam em `app/Services/Fiscal/`.
 | `FiscalResolutionData` | Carrega configuração, produtos, requisições/OP e percentuais por documento, sem cache entre empresas/requisições HTTP |
 | `FiscalBaseDeterminer`, `FiscalTaxCalculator`, `FiscalDecimal` | Separam composição/exclusões das bases e cálculo por tributo; centavos brutos + BCMath, arredondamento half-up por item |
 | `FiscalReturnCalculation` | Preserva tratamento/percentuais/valores da memória autorizada e calcula a parcela devolvida, verificando vínculos e quantidades |
+| `NfeTransitionTaxes` | Transição manual de ICMS/PIS/Cofins/IPI, reutilizando bases e cálculo decimal existentes; não usa padrões de contribuições da estratégia legada |
+| `NfeRtcTaxAdapter` | Converte/valida os grupos NF-e SN, regular e sem cálculo conforme o contrato v1 consultado; não inventa grupo misto |
+| `NfeRtcDocumentService` | Determinação inicial de rascunho manual, coerência da memória/contexto, totalização decimal e conciliação de pagamentos antes da fila/envio |
 
 Modelos: `FiscalProfile`, `FiscalRegimePeriod`, `FiscalRevenueCategory`, `FiscalEffectiveRate`, `FiscalRule`, `Product`, `Service`.
 
@@ -111,10 +115,10 @@ Enums em `app/Enum/Tax/`: `IbsCbsRegime`, `IbsCbsSource`, `FiscalActivity`, `Ibs
 
 #### Limites efetivos e continuidade
 
-1. A memória RTC é **interna**; esta entrega não converte o resultado para grupos da IntegraNotas. `FiscalDecisionDTO::toTaxData()` recusa recalcular essa memória pela base comum legada; o montador NF-e recusa emitir o novo snapshot até a adaptação da fase 07. `tax_data` existente é preservado, sem inserir grupos não verificados. ICMS/ISS e demais tributos legados de 2027 ainda precisam da política de transição/adaptação contratual; não foram presumidos a partir de padrões antigos.
+1. A fase 05 entregou memória **interna**. Na fase 07 ela passou a alimentar `tax_data` e o payload NF-e nos tratamentos suportados, mediante políticas manuais de transição/totalização. `FiscalDecisionDTO::toTaxData()` continua proibido para RTC, evitando recálculo pela base comum legada. Os limites atuais de ICMS/IPI/regime misto/financeiro estão na seção da fase 07.
 2. **NFS-e de 2027 fica pendente no resolvedor**, com erro explícito, não com ISS legado e IBS/CBS inventados. O resolvedor/catálogo de regras da fase 03 é de NF-e; faltam regras de serviço verificadas, a conciliação do deslocamento com as bases e os mapeamentos/responsabilidades de `regApIBSCBSSN`, `cAtvSN`, `gTribSN`/`vReceitaBrutaSN` apontados na fase 00. Há infraestrutura decimal reutilizável, mas não se deve declarar cálculo NFS-e concluído. A guarda da fase 06 verifica compatibilidade dos parâmetros informados, sem suprir esses contratos.
 3. Origem de devolução importada/antiga **sem memória RTC** não é reconstruída com alíquotas atuais: exige conferência do contrato e dos dados originais. Quantidades são validadas localmente; concorrência de devoluções e precisão do banco de produção ainda exigem homologação isolada.
-4. Montadores legados ainda podem substituir datas pelo relógio atual. O novo motor determina pela data do documento e mantém a memória, mas emissão/competência/fornecimento e invalidação de rascunhos precisam ser alinhados nas fases 07/08 antes da liberação.
+4. Na fase 07, a NF-e RTC passou a conservar as datas declaradas e bloquear rascunho de 2026 que tentasse atravessar a transição pelo relógio atual. O caminho legado anterior a 2027 foi preservado. Emissão/competência/fornecimento da NFS-e continuam pendentes da fase 08; não inferir fornecimento pela data da OS ou da movimentação.
 
 ## Fase 06 — entrega de 27/12/2026
 
@@ -142,24 +146,66 @@ Falhas do BPO reproduzidas separadamente em worktree limpo do commit **`d3000424
 - `QuickSalesTest::test_sales_listing_keeps_queries_bounded_and_aggregates_summary_in_two_queries`: **260 consultas**, com limite esperado inferior a 250; repetição concentrada no controle de acesso da listagem.
 - `QuickSalesTest::test_explicit_receipt_generates_real_payments_and_cash_once`: **“Informe a categoria financeira para registrar o recebimento.”**
 
-Os testes/limites não foram suprimidos nem relaxados. O worktree de comparação foi removido após a verificação. `vendor/bin/pint --dirty` executado; `git diff --check` sem erros. O próximo trabalho funcional é a fase 07; as duas falhas preexistentes do BPO devem ser tratadas em tarefa própria.
+Os testes/limites não foram suprimidos nem relaxados. O worktree de comparação foi removido após a verificação. `vendor/bin/pint --dirty` executado; `git diff --check` sem erros. As duas falhas preexistentes do BPO continuam registradas para tarefa própria.
+
+## Fase 07 — entrega de 27/12/2026
+
+### Contrato efetivamente conferido
+
+Consulta manual do [schema NF-e v1 de criação da IntegraNotas](https://integranotas.com.br/api/schemas/nfe/create?versao=v1), sem dependência em execução nem importação de alíquotas:
+
+- `itens[].imposto.ibs_cbs.simples_nacional`: exige `aliquota_ibs`, `valor_ibs`, `aliquota_cbs`, `valor_cbs`; IBS **total**, sem UF/município e sem campo de base nesse objeto.
+- `grupo_ibs_cbs`: base única, IBS UF, IBS município, CBS e total de IBS. O subgrupo CBS é obrigatório dentro dele; não confundir o filho `regular` (tributação regular informativa) com a escolha de regime do contribuinte.
+- Totais RTC em `totais.ibs_cbs`: `ibs_simples_nacional_total`, `cbs_simples_nacional_total` e os campos regulares `estadual_ibs_valor_total`, `municipal_ibs_valor_total`, `ibs_valor_total`, `cbs_valor_total`. Totalização comercial em **`totais.icms`**, com os nomes do schema; total fiscal em `totais.valor_total_rtc`. Participação do item em `valor_total_item`. Não criar chaves de base/total SN não expostas pelo contrato.
+- IPI manual usa `codigo_enquadramento_legal` (`cEnq`), obrigatório dentro do grupo. PIS/Cofins são opcionais no contrato consultado; a aplicação da transição nesta entrega depende de confirmação manual por regra.
+- A consulta ao portal oficial NF-e para confrontar NT/XSD retornou erro de transporte nesta execução. Não houve XML autorizado ou transmissão real: o teste do SDK é simulado. Homologação fiscal/provedor/contador permanece na fase 11.
+
+### Integração e preservação do fluxo
+
+- `NfeRtcTaxAdapter` converte a memória em grupo SN, grupo regular ou CST/cClassTrib sem grupos calculados (`400`/`410`). Não exige grupo regular em isenção/inaplicabilidade ou no SN. Valida combinação do catálogo, decimais, percentuais/valores presentes e grupos adicionais; não converte null em zero.
+- `NfeTransitionTaxes` exige políticas manuais em `fiscal_rules.rtc_base_policy`, expostas no formulário: `contributions=omit_2027`, `ipi=not_applicable|provided`, `totalization=commercial|add_regular`, além das exclusões de base `icms` quando cabíveis. Sem confirmação não se libera a emissão, embora o cálculo interno continue disponível. Não há opção inferida pela falta de cadastro.
+- ICMS resolve configuração manual do item/cadastro/regra/perfil, sem estratégia de defaults. Suporte delimitado: CSOSN `102/103/300/400` sem destaque; CST `40/41/50` sem destaque; CST `00` integral com grupo manual coerente ou alíquota/modalidade/base explicitamente configuradas. Base/valor do ICMS são calculados em decimal e podem alimentar a exclusão documentada da base regular IBS/CBS. Dados contraditórios não reclassificam automaticamente CSOSN para `900`.
+- Não reaproveita 0,65%/3% de PIS/Cofins de estratégias antigas em 2027. Grupo PIS/Cofins manual conflitante gera pendência, em vez de ser apagado silenciosamente. IPI somente inaplicável confirmado ou grupo manual sem destaque com CST/cEnq; IPI tributado, crédito/ST e outros tratamentos não implementados geram pendência. Grupos fiscais adicionais desconhecidos não são descartados silenciosamente.
+- Memória RTC passou à **versão 2**, com identidade fiscal do cabeçalho, entradas do item/unidades/valores, entrada tributária original, configuração utilizada e transição calculada. `PersistFiscalSnapshotAction` persiste o `tax_data` adaptado quando houver transição suportada, mantendo referências comerciais e composição. Memórias antigas/incompletas exigem revisão e regeneração/recálculo explícito; não são convertidas por suposição.
+- Rascunho manual sem memória é determinado uma vez ao solicitar emissão por `NfeDocumentService::emitir`, dentro de transação, antes do preflight/fila. Memória já existente não é substituída silenciosamente em reenvios. Preflight, montador e envio direto relêem os dados e verificam contexto/configuração/entradas/impostos contra a memória antes da numeração. Alterações de regime, regra, percentuais, cliente, CFOP, NCM, quantidades, valores ou descontos geram pendência.
+- NF-e da fatura mantém produto/quantidade/unidade/requisição e confere total/desconto contra as origens e o desconto já rateado. Produtos diferentes continuam tributados individualmente, sem consolidar linhas ou somar OP novamente. Notas autorizadas não são remontadas por esse caminho; utilizar payload/XML armazenados.
+- NF-e RTC usa a **data declarada** de emissão e entrada/saída; somente completa horário ausente. Não troca parâmetros na virada de mês/ano por alterar a data para `now()`. Movimento anterior à emissão gera pendência. Rascunho de 2026 em tentativa de emissão de 2027 não é convertido silenciosamente para o novo período. Endereço do destinatário é resolvido pela empresa do documento e carregado uma vez por contexto, sem N+1.
+- Payload RTC utiliza strings decimais/centavos brutos e BCMath para os valores definitivos, quantidades, preço tributável equivalente, bases e totais; o resultado não depende dos acumuladores float legados. SN não soma os destaques IBS/CBS ao preço. Exige declaração de formas de pagamento e conciliação com o total fiscal (ou `90/0,00` explicitamente informado), sem presumir `99/0,00` nem criar cobranças/recebíveis.
+- Devolução parcial serializa os percentuais e valores originais proporcionalizados, inclusive os já arredondados, mantém chave/vínculos e não utiliza taxas atuais. Não reconstrói origem sem memória RTC/transição verificável.
+
+### Limites concretos que continuam bloqueados
+
+1. **Regime misto:** o grupo regular exige CBS e o grupo SN exige IBS. Não há representação verificada para CBS somente no SN com IBS regular nesses grupos. O motor interno continua calculando, mas emissão depende de confirmação do provedor/NT; não preencher campos inaplicáveis com zero fictício.
+2. **Regular por fora:** nota avulsa admite `add_regular` manual, com total fiscal explicitamente composto. Em NF-e vinculada à fatura, valor positivo por fora que exceda a parcela comercial faturada é bloqueado. É necessária adequação própria da conciliação comercial/financeira antes de liberar esse caso; não aumentar preço, fatura ou recebível automaticamente. Zero regular explícito não é convertido em ausência.
+3. **Especiais:** grupos com redução/diferimento, monofasia, crédito/ST, IPI tributado, itens fora do total e outros tratamentos não verificados continuam pendentes. Catálogo e schema não equivalem a implementação/homologação fiscal de todos os casos.
+4. **NFS-e:** permanecem as pendências de regras de serviço, bases/deslocamento e responsabilidades/mapeamentos do provedor. As guardas da fase 06 continuam ativas; nada desta entrega libera RTC NFS-e ou apuração do Simples.
+
+### Validação da fase 07
+
+**215 testes aprovados, 1.238 asserções**, com SQLite em memória e sem transmissão real. Inclui **34 cenários novos de `NfeRtcPayloadTest`**: SN/zero/inaplicável, regular avulsa, totalização por fora bloqueada na fatura, duas requisições com desconto rateado, devolução parcial e referência, quantidades fracionadas/half-up, transição ausente/contraditória, precisão do ICMS manual, rascunhos alterados, virada 2026/2027 e mês, endereço por empresa, prévia sem persistir número, imutabilidade autorizada e payload passando pelo SDK simulado (5023 não é autorização).
+
+```sh
+php artisan test --filter='NfeRtcPayloadTest|FiscalCalculationTest|FiscalRuleResolverTest|FiscalRuleResourceTest|FiscalRegimePeriodTest|FiscalRevenueSettingsTest|PersistFiscalSnapshotActionTest|FiscalRevenueAssignmentTest|InvoiceServiceCompatibilityTest|InvoiceServiceFiscalDiscountTest|InvoiceTravelAmountTest|BuildNfePayloadActionTest|NfeItemValidatorTest|FiscalEmissionPreflightServiceTest|QueuedNfeEmissionFlowTest|QueuedNfseEmissionFlowTest|PurchaseReturnFiscalDocumentServiceTest|BuildNfseNacionalPayloadActionTest|BuildNfseMunicipalPayloadActionTest|test_finalization_cannot_use_a_representative|test_incompatible_services_roll_back_pix' --compact
+```
+
+`vendor/bin/pint --dirty` aprovado. Os dois testes preexistentes do BPO documentados na fase 06 não foram suprimidos/relaxados; nesta bateria foram executados os cenários pertinentes de rollback BPO/Pix, sem repetir toda a suíte BPO. Não há migration nova na fase 07 nem aplicação de migrations na base de operação.
 
 ## Pendências e riscos para não perder no próximo chat
 
 - Ler `plans/reforma-tributaria-2027-fase-00.md`: matriz dos contratos, fontes, exemplos e pendências fiscais/provedor. Detalhes da fase 04: `plans/reforma-tributaria-2027-fase-04.md`.
-- A NF-e da IntegraNotas tem `imposto.ibs_cbs.simples_nacional` com IBS **total**, CBS e valores, diferente de `grupo_ibs_cbs` regular. Confirmar leiaute oficial vigente, bases, transição e regras de totalização antes de ativar emissão.
+- A NF-e da IntegraNotas tem `imposto.ibs_cbs.simples_nacional` com IBS **total**, CBS e valores, diferente de `grupo_ibs_cbs` regular. Adaptado na fase 07 para os tratamentos documentados, ainda sem autorização em homologação; confrontar NT/XSD/XML e os limites de misto/regular faturado antes da liberação operacional.
 - NT 009 da NFS-e distingue base regular `vBC` e `vReceitaBrutaSN`, e prevê `regApIBSCBSSN`, `cAtvSN` e `gTribSN`. O schema nacional v2 consultado não mapeia explicitamente todos esses campos. Não inventar chaves. Confirmar responsabilidades de cálculo com IntegraNotas e contador. Regime do ISS (`regApTribSN`) não substitui regime IBS/CBS.
-- `FiscalDecisionDTO` mantém floats/base comum somente no caminho legado; RTC fica em `metadata.rtc` e não pode ser recalculada por esse caminho. Padrões PIS/Cofins antigos não são usados para resolver 2027; a transição de emissão depende das fases 07/08.
+- `FiscalDecisionDTO` mantém floats/base comum somente no caminho legado; RTC fica em `metadata.rtc` e não pode ser recalculada por esse caminho. NF-e utiliza o adaptador/totalização decimal da fase 07; a transição NFS-e continua pendente da fase 08.
 - Corrigidos na fase 05: preservação do snapshot de composição de `buildSingleNfseItem`, atomicidade da memória e propagação de pendências na geração da fatura de 2027. Guarda de compatibilidade das OS implementada na fase 06, sem liberar contratos RTC NFS-e pendentes.
 - Fatura inclui deslocamento; consolidação fiscal de serviço soma itens separadamente. Conferir divergência antes de definir bases.
-- Montadores podem substituir datas de rascunho por `now()`. Distinguir emissão, competência e fornecimento antes de escolher vigência.
+- NF-e RTC passou a preservar datas declaradas e validar rascunhos na fase 07. Montadores NFS-e ainda podem substituir datas por `now()`; distinguir emissão, competência e fornecimento na fase 08.
 - Grupos monofásicos, transferência e ajustes especiais não estão implementados. Catálogo não equivale a suporte de cálculo de todos os grupos.
 
 ## Banco, Git e validação
 
 Migrations novas de 26/12/2026: `120000` (regimes), `130000` (enquadramentos/alíquotas), `140000` (origem em regras), `150000` (padrões/exceções); de 27/12/2026: `120000` (`rtc_base_policy`) e `130000` (indicadores do serviço e município fiscal da OS). Foram aplicadas somente nas bases de teste, não na base de operação. Não houve autorização fiscal em homologação.
 
-Registro da validação da fase 05: **137 testes aprovados, 750 asserções** (SQLite em memória), além de `vendor/bin/pint --dirty`. A bateria mais recente da fase 06 está descrita acima:
+Registro da validação da fase 05: **137 testes aprovados, 750 asserções** (SQLite em memória), além de `vendor/bin/pint --dirty`. A bateria mais recente da fase 07 está descrita acima:
 
 ```sh
 php artisan test --filter='FiscalCalculationTest|FiscalRevenueAssignmentTest|FiscalRevenueSettingsTest|FiscalRegimePeriodTest|FiscalRuleResourceTest|FiscalRuleResolverTest|InvoiceServiceFiscalDiscountTest|BuildNfePayloadActionTest|BuildNfseNacionalPayloadActionTest|BuildNfseMunicipalPayloadActionTest|InvoiceTravelAmountTest|PurchaseReturnFiscalDocumentServiceTest|FiscalEmissionPreflightServiceTest|FiscalProfileValidatorTest|FiscalDocumentValidatorResolverTest|WarrantyRemittanceFiscalDocumentServiceTest|RepairReturnFiscalDocumentServiceTest' --compact
@@ -169,4 +215,6 @@ Cobertura nova: SN/regular/misto, bases distintas/exclusões, desconto combinado
 
 Na última conferência havia trabalho alheio à reforma: `.obsidian/workspace.json`, `plano-integrabancos.pdf`, `relatorio-integrabancos.pdf`, `plans/integrabancos-prontidao-uso-geral.md`. Não incluir, excluir ou sobrescrever sem nova instrução.
 
-O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é referência histórica. Para continuar, seguir a **fase 07 — adequação efetiva da NF-e/validações/payload**, preservando os limites das fases 05/08, as guardas da fase 06 e o fluxo da fatura. Conferir contratos antes de converter a memória RTC em payload, alinhar datas e validar totalização/transição sem recalcular documentos autorizados. Ao concluir, atualizar este status com entregas, testes e pendências reais.
+Durante a fase 07, outros commits avançaram o HEAD até `eb8e67a1` (UI de colunas e cadastro de produto pelo XML). A fase 06 `8c8696a2` permanece ancestral; os quatro arquivos desses commits são alheios às alterações fiscais desta entrega e foram preservados.
+
+O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é referência histórica. Para continuar, seguir a **fase 08 — adequação efetiva da NFS-e/RTC**, preservando as guardas da fase 06 e o fluxo da fatura. Conferir regras/classificações de serviços, bases SN versus regular, deslocamento, datas e responsabilidades/mapeamentos da IntegraNotas antes de criar chaves ou grupos. Não confundir a assinatura de compatibilidade com cálculo RTC NFS-e concluído, nem reabrir os bloqueios concretos da NF-e por preencher campos ausentes com zero. Ao concluir, atualizar este status com entregas, testes e pendências reais.

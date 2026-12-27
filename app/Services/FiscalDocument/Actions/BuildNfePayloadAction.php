@@ -12,12 +12,15 @@ use App\Enum\Tax\TaxRegime;
 use App\Models\CompanyPartner;
 use App\Models\FiscalDocument;
 use App\Models\Partner;
+use App\Services\Fiscal\NfeRtcDocumentService;
+use App\Services\Fiscal\NfeRtcTaxAdapter;
 use App\Services\FiscalDocument\Resolvers\FiscalDocumentReferenceResolver;
 use App\Support\Fiscal\FiscalItemAmounts;
 use App\Traits\HandlesActionResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Monta o payload completo para envio à API IntegraNotas.
@@ -58,18 +61,27 @@ class BuildNfePayloadAction
             $fiscalDocument->setRelation('customer', $customer);
             $fiscalDocument->setRelation('items', $items);
 
+            $rtc = NfeRtcDocumentService::applies($fiscalDocument);
+            if ($rtc) {
+                $previewNumber = $fiscalDocument->document_number;
+                $previewSeries = $fiscalDocument->document_series;
+                app(NfeRtcDocumentService::class)->ensureReady($fiscalDocument);
+                $fiscalDocument->document_number ??= $previewNumber;
+                $fiscalDocument->document_series ??= $previewSeries;
+            }
+
             $company = $fiscalDocument->company;
             $customer = $fiscalDocument->customer;
             $address = $customer?->resolveAddressForCompany($fiscalDocument->company_id);
-            $taxRegime = $company?->fiscalProfile()->first()?->tax_regime;
+            $taxRegime = $rtc ? TaxRegime::tryFrom((string) $fiscalDocument->tax_regime_used) : $company?->fiscalProfile()->first()?->tax_regime;
             $operationType = $fiscalDocument->operation_type instanceof OperationType
                 ? $fiscalDocument->operation_type->value
                 : (string) ($fiscalDocument->operation_type ?? OperationType::SAIDA->value);
 
-            // A data do rascunho não representa a emissão: cada tentativa usa
-            // o instante atual, inclusive após rejeição ou espera na fila.
-            $issuedAt = now()->format('Y-m-d\TH:i:sP');
-            $movementAt = $this->resolveMovementTimestamp(
+            // Legado mantém o relógio de cada tentativa. RTC conserva a data declarada
+            // e sua vigência calculada; somente o horário vazio é completado.
+            $issuedAt = $rtc ? $this->resolveNfeTimestamp($fiscalDocument->issued_at)->format('Y-m-d\TH:i:sP') : now()->format('Y-m-d\TH:i:sP');
+            $movementAt = $rtc ? $this->resolveNfeTimestamp($fiscalDocument->movement_at ?? $fiscalDocument->issued_at, Carbon::parse($issuedAt))->format('Y-m-d\TH:i:sP') : $this->resolveMovementTimestamp(
                 $fiscalDocument->movement_at ?? $fiscalDocument->issued_at ?? now(),
                 Carbon::parse($issuedAt),
                 $operationType,
@@ -137,23 +149,24 @@ class BuildNfePayloadAction
             foreach ($fiscalDocument->items as $index => $item) {
                 $taxData = is_array($item->tax_data) ? $item->tax_data : [];
                 $fiscalSnapshot = is_array($item->fiscal_snapshot) ? $item->fiscal_snapshot : [];
-                if (isset($fiscalSnapshot['metadata']['rtc']) && ! $fiscalDocument->authorized_at) {
-                    $this->setError('Memória RTC calculada. A emissão exige a adequação contratual da NF-e (fase 07).');
-
-                    return null;
+                if ($rtc) {
+                    $taxData = app(NfeRtcTaxAdapter::class)->taxData($fiscalSnapshot['metadata']['rtc']);
                 }
                 $taxableBase = FiscalItemAmounts::taxableBase($item->total_price, $item->discount_amount);
 
-                if (($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
+                if (! $rtc && ($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
                     $taxData = array_replace_recursive(
                         $taxData,
                         FiscalDecisionDTO::fromArray($fiscalSnapshot)->toTaxData($taxableBase)
                     );
                 }
 
-                $taxData = $this->normalizeItemTaxDataForPayload($taxData);
+                $taxData = $rtc ? $taxData : $this->normalizeItemTaxDataForPayload($taxData);
 
-                $ibsCbsError = $this->validateIbsCbsForPayload($taxData, $index + 1);
+                if ($rtc) {
+                    app(NfeRtcTaxAdapter::class)->validateGroup($taxData['imposto']['ibs_cbs']);
+                }
+                $ibsCbsError = $rtc ? null : $this->validateIbsCbsForPayload($taxData, $index + 1);
                 if ($ibsCbsError !== null) {
                     $this->setError($ibsCbsError);
                     Log::warning('BuildNfePayloadAction: IBS/CBS incompleto no item', [
@@ -204,6 +217,22 @@ class BuildNfePayloadAction
                     'valor_seguro' => number_format((float) ($item->insurance_amount ?? 0), 2, '.', ''),
                     'valor_outras_despesas' => number_format((float) ($item->other_expenses_amount ?? 0), 2, '.', ''),
                 ];
+
+                if ($rtc) {
+                    $amounts = NfeRtcDocumentService::itemInputs($item);
+                    $taxableQuantity = bcadd((string) ($item->taxable_quantity ?? $item->quantity), '0', 4);
+                    if (bccomp($taxableQuantity, '0', 4) <= 0) {
+                        throw ValidationException::withMessages(['quantity' => 'Quantidade tributável deve ser maior que zero.']);
+                    }
+                    $itemPayload = array_replace($itemPayload, [
+                        'quantidade_comercial' => bcadd((string) $item->quantity, '0', 4),
+                        'valor_unitario_comercial' => bcadd($amounts['unit_price'], '0', 10), 'valor_bruto' => $amounts['total_price'],
+                        'quantidade_tributavel' => $taxableQuantity, 'valor_unitario_tributavel' => bcdiv($amounts['total_price'], $taxableQuantity, 10),
+                        'valor_desconto' => $amounts['discount_amount'], 'valor_frete' => $amounts['freight_amount'],
+                        'valor_seguro' => $amounts['insurance_amount'], 'valor_outras_despesas' => $amounts['other_expenses_amount'],
+                        'valor_total_item' => app(NfeRtcDocumentService::class)->itemFiscalTotal($item),
+                    ]);
+                }
 
                 if (! empty($item->additional_information)) {
                     $itemPayload['informacoes_adicionais'] = $item->additional_information;
@@ -301,7 +330,7 @@ class BuildNfePayloadAction
             }
 
             // Totais e cobrança (tax_data)
-            if (! empty($fiscalDocument->tax_data)) {
+            if ($rtc || ! empty($fiscalDocument->tax_data)) {
                 if ($scenarioContext?->hasReference()) {
                     $payload['notas_referenciadas'] = [[
                         'nfe' => [
@@ -328,7 +357,7 @@ class BuildNfePayloadAction
                     }
                 }
 
-                $payload['totais'] = $this->formatTotalsForPayload($payloadTotals);
+                $payload['totais'] = $rtc ? app(NfeRtcDocumentService::class)->totals($fiscalDocument) : $this->formatTotalsForPayload($payloadTotals);
                 if (! empty($fiscalDocument->tax_data['cobranca'])) {
                     $payload['cobranca'] = $fiscalDocument->tax_data['cobranca'];
                 }
@@ -375,6 +404,10 @@ class BuildNfePayloadAction
 
             return $payload;
 
+        } catch (ValidationException $e) {
+            $this->setError(collect($e->errors())->flatten()->first() ?: $e->getMessage(), $e->errors());
+
+            return null;
         } catch (\Exception $e) {
             $msgErro = 'Erro ao montar payload da NF-e: '.$e->getMessage();
             $this->setError($msgErro);

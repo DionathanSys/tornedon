@@ -43,7 +43,7 @@ class FiscalDecisionService
             $assignment = app(FiscalRevenueCategoryResolver::class)->resolveFiscalItem($item, $data);
             $assignment['category_id'] = $assignment['category']->id;
         }
-        $context = FiscalContextDTO::fromFiscalDocumentItem($document, $item, in_array($assignment['activity'], [FiscalActivity::MANUFACTURING, FiscalActivity::CUSTOM_MANUFACTURING], true));
+        $context = FiscalContextDTO::fromFiscalDocumentItem($document, $item, in_array($assignment['activity'], [FiscalActivity::MANUFACTURING, FiscalActivity::CUSTOM_MANUFACTURING], true), $assignment['classification'], $data->recipientAddress);
         $resolver = app(FiscalRuleResolver::class);
         $rule = $resolver->resolveRtc($context, $profile, $data);
         if (! $rule) {
@@ -54,7 +54,9 @@ class FiscalDecisionService
         }
         $parameters = $resolver->rtcParameters($context, $profile, $assignment['category_id'], $original, $data);
         $memory = [
-            'version' => 1,
+            'version' => 2,
+            'inputs' => NfeRtcDocumentService::itemInputs($item),
+            'document_identity' => NfeRtcDocumentService::documentIdentity($document),
             'company_id' => $context->companyId,
             'document_id' => $document->id,
             'item_id' => $item->id,
@@ -78,6 +80,10 @@ class FiscalDecisionService
             'rounding' => 'half_up_per_item_2_decimals',
             'status' => 'calculated',
         ];
+        $transition = $parameters['source'] === 'original'
+            ? app(NfeTransitionTaxes::class)->fromOriginal($item)
+            : app(NfeTransitionTaxes::class)->resolve($item, $data, $parameters);
+        $memory['transition'] = $transition;
         if ($parameters['source'] === 'original') {
             $memory = app(FiscalReturnCalculation::class)->calculate($item, $memory);
         } elseif ($parameters['source'] === 'none') {
@@ -97,7 +103,11 @@ class FiscalDecisionService
                 IbsCbsRegime::REGULAR => ['regular'],
                 IbsCbsRegime::IBS_REGULAR_CBS_DAS => ['sn', 'regular'],
             };
-            $memory['base_calculation'] = app(FiscalBaseDeterminer::class)->determine($item, $parameters['base_policy'] ?? [], $baseGroups);
+            $baseItem = clone $item;
+            if ($transition !== null) {
+                $baseItem->tax_data = $transition['tax_data'];
+            }
+            $memory['base_calculation'] = app(FiscalBaseDeterminer::class)->determine($baseItem, $parameters['base_policy'] ?? [], $baseGroups);
             $bases = $memory['base_calculation']['bases'];
             $bases['cbs'] = $bases[$regime === IbsCbsRegime::REGULAR ? 'regular' : 'sn'];
             if ($regime === IbsCbsRegime::SIMPLES_DAS) {

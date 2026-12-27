@@ -53,6 +53,7 @@ class FiscalRuleResolver
             'source' => $source->value,
             'cfop' => $this->resolveCfopAction->execute($rule->cfop, $context),
             'base_policy' => $rule->rtc_base_policy,
+            'donation_indicator' => $rule->indicador_doacao_ibs_cbs,
             'cst' => $rule->cst_ibs_cbs,
             'classification' => $rule->classificacao_tributaria_ibs_cbs,
             'indicators' => app(IbsCbsCatalog::class)->entries()[$rule->classificacao_tributaria_ibs_cbs],

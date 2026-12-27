@@ -291,6 +291,23 @@ class FiscalRuleForm
                             ->visible(fn (Get $get) => $get('rtc'))
                             ->helperText('Confirme os componentes e exclusões. A base parte do total menos descontos já rateados, mais frete, seguro e despesas do item. Não altera o preço comercial.')
                             ->maxLength(2000)->columnSpanFull(),
+                        Select::make('rtc_base_policy.contributions')->label('Transição PIS/Cofins — operação de 2027')
+                            ->visible(fn (Get $get) => $get('rtc'))->nullable()
+                            ->options(['omit_2027' => 'PIS/Cofins inaplicáveis nesta operação — não enviar grupos legados'])
+                            ->helperText('Confirmação manual com o contador. Sem seleção, o cálculo interno permanece, mas a emissão fica pendente.')->columnSpanFull(),
+                        Select::make('rtc_base_policy.ipi')->label('Tratamento do IPI')
+                            ->visible(fn (Get $get) => $get('rtc'))->nullable()
+                            ->options(['not_applicable' => 'Inaplicável — não enviar grupo', 'provided' => 'Grupo manual sem destaque, com CST/cEnq informados no item'])
+                            ->columnSpanFull(),
+                        Select::make('rtc_base_policy.totalization')->label('Totalização fiscal RTC')
+                            ->visible(fn (Get $get) => $get('rtc'))->nullable()
+                            ->options(['commercial' => 'Valor fiscal igual ao comercial (SN / sem tributos regulares por fora)',
+                                'add_regular' => 'Tributos regulares por fora — conferir total fiscal e conciliação comercial'])
+                            ->helperText('Não altera preços ou financeiro. Regular por fora com valor positivo em faturas permanece bloqueado até conciliar a parcela faturada.')->columnSpanFull(),
+                        Select::make('rtc_base_policy.icms')->label('Tributos a excluir da base ICMS integral')
+                            ->visible(fn (Get $get) => $get('rtc'))->multiple()->default([])
+                            ->options(['ipi' => 'IPI', 'pis' => 'PIS', 'cofins' => 'COFINS'])
+                            ->columnSpanFull(),
                         Select::make('rtc_base_policy.sn')
                             ->label('Tributos a excluir da receita/base SN')
                             ->visible(fn (Get $get) => $get('rtc'))

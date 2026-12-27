@@ -4,6 +4,7 @@ namespace App\Services\FiscalDocument\Validators\Items;
 
 use App\Enum\Product\Origin;
 use App\Models\Product;
+use App\Services\Fiscal\NfeRtcTaxAdapter;
 use App\Services\Product\ProductUnitConversionService;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -17,7 +18,7 @@ use Illuminate\Validation\ValidationException;
  */
 class NfeItemValidator
 {
-    private static function rules(): array
+    private static function rules(bool $rtc = false): array
     {
         return [
             'items' => 'required|array|min:1',
@@ -45,10 +46,10 @@ class NfeItemValidator
             'items.*.tax_data.imposto' => 'required|array',
             'items.*.tax_data.imposto.icms' => 'required|array',
             'items.*.tax_data.imposto.icms.situacao_tributaria' => 'required|string',
-            'items.*.tax_data.imposto.pis' => 'required|array',
-            'items.*.tax_data.imposto.pis.situacao_tributaria' => 'required|string',
-            'items.*.tax_data.imposto.cofins' => 'required|array',
-            'items.*.tax_data.imposto.cofins.situacao_tributaria' => 'required|string',
+            'items.*.tax_data.imposto.pis' => $rtc ? 'prohibited' : 'required|array',
+            'items.*.tax_data.imposto.pis.situacao_tributaria' => $rtc ? 'prohibited' : 'required|string',
+            'items.*.tax_data.imposto.cofins' => $rtc ? 'prohibited' : 'required|array',
+            'items.*.tax_data.imposto.cofins.situacao_tributaria' => $rtc ? 'prohibited' : 'required|string',
         ];
     }
 
@@ -91,19 +92,34 @@ class NfeItemValidator
      */
     public static function validate(array $data): array
     {
-        $validator = Validator::make($data, self::rules(), self::messages());
+        $rtc = (string) ($data['issued_at'] ?? '') >= '2027-01-01'
+            || collect($data['items'] ?? [])->contains(fn ($item) => data_get($item, 'fiscal_snapshot.metadata.rtc') !== null
+                || data_get($item, 'tax_data.imposto.ibs_cbs.simples_nacional') !== null);
+        $validator = Validator::make($data, self::rules($rtc), self::messages());
 
-        $validator->after(function ($validator) use ($data): void {
-            self::validateIbsCbsTaxData($validator, $data['items'] ?? []);
+        $validator->after(function ($validator) use ($data, $rtc): void {
+            self::validateIbsCbsTaxData($validator, $data['items'] ?? [], $rtc);
         });
 
         return $validator->validate();
     }
 
-    private static function validateIbsCbsTaxData($validator, array $items): void
+    private static function validateIbsCbsTaxData($validator, array $items, bool $rtc): void
     {
         foreach ($items as $index => $item) {
             $ibsCbs = data_get($item, 'tax_data.imposto.ibs_cbs');
+
+            if ($rtc) {
+                try {
+                    app(NfeRtcTaxAdapter::class)->validateGroup(is_array($ibsCbs) ? $ibsCbs : []);
+                } catch (ValidationException $exception) {
+                    foreach ($exception->validator->errors()->all() as $message) {
+                        $validator->errors()->add("items.{$index}.tax_data.imposto.ibs_cbs", $message);
+                    }
+                }
+
+                continue;
+            }
 
             if (! is_array($ibsCbs) || $ibsCbs === []) {
                 continue;

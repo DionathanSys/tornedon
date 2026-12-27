@@ -12,6 +12,7 @@ use App\Models\NfeSequence;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\IntegranotasRateLimiter;
 use App\Services\Fiscal\NfeConfigService;
+use App\Services\Fiscal\NfeRtcDocumentService;
 use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Traits\HandlesActionResponse;
 use CloudDfe\SdkPHP\Nfe;
@@ -75,6 +76,7 @@ class SendNfeAction
 
             try {
                 app(InvoiceServiceCompatibilityService::class)->ensureForDocument($fiscalDocument);
+                app(NfeRtcDocumentService::class)->ensureReady($fiscalDocument);
             } catch (ValidationException $exception) {
                 $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 

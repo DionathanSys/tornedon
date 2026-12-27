@@ -2,6 +2,7 @@
 
 namespace App\Services\FiscalDocument\Validators;
 
+use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalProfile;
 use App\Models\FiscalRule;
 use App\Services\Fiscal\FiscalRegimeResolver;
@@ -79,7 +80,7 @@ class FiscalProfileValidator
      *
      * @throws ValidationException
      */
-    public static function validateItemsTaxCompatibility(int $companyId, array $items): void
+    public static function validateItemsTaxCompatibility(int $companyId, array $items, ?TaxRegime $regime = null): void
     {
         $profile = FiscalProfile::where('company_id', $companyId)->first();
 
@@ -87,7 +88,7 @@ class FiscalProfileValidator
             return; // será capturado por validateProfileExists
         }
 
-        $regime = $profile->tax_regime;
+        $regime ??= $profile->tax_regime;
         $usaCsosn = $regime->usaCsosn();
         $errors = [];
 

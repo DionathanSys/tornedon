@@ -2,6 +2,7 @@
 
 namespace App\Services\Fiscal;
 
+use App\Models\Address;
 use App\Models\FiscalDocument;
 use App\Models\FiscalProfile;
 use App\Models\FiscalRegimePeriod;
@@ -31,15 +32,18 @@ final class FiscalResolutionData
 
     public readonly Collection $origins;
 
+    public readonly ?Address $recipientAddress;
+
     public function __construct(public readonly FiscalDocument $document, Collection $items)
     {
         $company = $document->company;
+        $this->recipientAddress = $document->customer?->resolveAddressForCompany($company->id);
         $this->profile = FiscalProfile::whereBelongsTo($company)->where('is_active', true)->first();
         $this->period = app(FiscalRegimeResolver::class)->resolve($company, $document->issued_at);
         $this->rules = FiscalRule::whereBelongsTo($company)->where('is_active', true)->get();
         $this->categories = FiscalRevenueCategory::whereBelongsTo($company)->get()->keyBy('id');
         $this->rates = $this->period?->rates()->whereBelongsTo($company)->get() ?? collect();
-        $this->products = Product::whereBelongsTo($company)->whereIn('id', $items->pluck('product_id')->filter())->get()->keyBy('id');
+        $this->products = Product::with('tax')->whereBelongsTo($company)->whereIn('id', $items->pluck('product_id')->filter())->get()->keyBy('id');
         $this->services = Service::whereBelongsTo($company)->whereIn('id', $items->pluck('service_id')->filter())->get()->keyBy('id');
         $this->origins = RequisitionItem::with('requisition.productionOrder')
             ->whereHas('requisition', fn ($query) => $query->where('company_id', $company->id))

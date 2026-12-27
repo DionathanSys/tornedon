@@ -6,6 +6,7 @@ use App\Enum\FiscalDocument\DocumentModel;
 use App\Enum\FiscalDocument\OperationNature;
 use App\Enum\FiscalDocument\OperationType as DocumentOperationType;
 use App\Enum\Tax\FiscalOperationType;
+use App\Models\Address;
 use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentItem;
 use App\Models\Product;
@@ -46,11 +47,12 @@ class FiscalContextDTO
         FiscalDocumentItem $item,
         ?bool $manufacturing = null,
         ?string $classification = null,
+        Address|false|null $recipientAddress = false,
     ): self {
         $company = $document->company;
         $customer = $document->customer;
         $companyAddress = $company->address ?? [];
-        $customerAddress = $customer?->address?->first();
+        $customerAddress = $recipientAddress !== false ? $recipientAddress : $customer?->resolveAddressForCompany($document->company_id);
 
         $operationNature = $document->operation_nature instanceof OperationNature
             ? $document->operation_nature->value
@@ -101,7 +103,7 @@ class FiscalContextDTO
         $company = $document->company;
         $customer = $document->customer;
         $companyAddress = $company->address ?? [];
-        $customerAddress = $customer?->address?->first();
+        $customerAddress = $customer?->resolveAddressForCompany($document->company_id);
 
         $service = $item->relationLoaded('service') ? $item->service : ($item->service_id ? Service::where('company_id', $document->company_id)->find($item->service_id) : null);
 

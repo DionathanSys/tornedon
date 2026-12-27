@@ -28,6 +28,9 @@ class ResolveFiscalContextAction
     {
         $this->resetResponse();
         try {
+            if ($document->exists && $document->issued_at?->toDateString() >= '2027-01-01') {
+                $document->refresh();
+            }
             if ($document->authorized_at || $document->confirmed || $document->canceled) {
                 throw ValidationException::withMessages(['document' => 'Documento fiscal finalizado não pode ser recalculado.']);
             }
