@@ -15,6 +15,7 @@ use App\Services\Product\ProductService;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -171,10 +172,16 @@ class ViewSefazDistributionDocument extends ViewRecord
                                 ->native(false)
                                 ->columnSpan(1),
                             TextInput::make('manufacturer_code')
-                                ->label('Código do fornecedor (XML)')
+                                ->label('Código Fábrica')
                                 ->maxLength(100)
                                 ->columnStart(1)
                                 ->columnSpan(2),
+                            KeyValue::make('external_reference_codes')
+                                ->label('Outros Códigos (Ref. / Cód.)')
+                                ->keyLabel('Ref.')
+                                ->valueLabel('Cód.')
+                                ->columnSpan(['md' => 4, 'lg' => 8])
+                                ->addActionLabel('Adicionar referência'),
                             TextInput::make('barcode')
                                 ->label('EAN')
                                 ->maxLength(60)
@@ -249,11 +256,17 @@ class ViewSefazDistributionDocument extends ViewRecord
                                 'ncm_code' => (string) ($item['ncm'] ?? $item['ncm_code'] ?? ''),
                                 'cest_code' => (string) ($item['cest'] ?? $item['cest_code'] ?? ''),
                             ], fn ($value): bool => $value !== ''),
-                            'external_reference_codes' => array_filter([
-                                'xml_product_code' => (string) ($item['product_code'] ?? ''),
-                                'xml_ncm' => (string) ($item['ncm'] ?? ''),
-                                'xml_cfop' => (string) ($item['cfop'] ?? ''),
-                            ], fn ($value): bool => $value !== ''),
+                            'external_reference_codes' => array_filter(
+                                array_merge(
+                                    [
+                                        'xml_product_code' => (string) ($item['product_code'] ?? ''),
+                                        'xml_ncm' => (string) ($item['ncm'] ?? ''),
+                                        'xml_cfop' => (string) ($item['cfop'] ?? ''),
+                                    ],
+                                    is_array($data['external_reference_codes']) ? $data['external_reference_codes'] : [],
+                                ),
+                                fn ($value): bool => $value !== '',
+                            ),
                         ];
 
                         $product = $productService->create($productPayload, (int) Auth::id());
