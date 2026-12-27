@@ -6,12 +6,15 @@ use App\Enum\FiscalDocument\OperationNature;
 use App\Enum\Product\Origin as ProductOrigin;
 use App\Enum\Tax\CofinsCst;
 use App\Enum\Tax\IbsCbsCst;
+use App\Enum\Tax\IbsCbsSource;
 use App\Enum\Tax\IcmsCsosn;
 use App\Enum\Tax\IcmsCst;
 use App\Enum\Tax\PisCst;
 use App\Enum\Tax\StateTaxIndicator;
 use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalProfile;
+use App\Models\FiscalRule;
+use App\Services\Fiscal\IbsCbsCatalog;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -62,6 +65,7 @@ class FiscalRuleForm
                             })
                             ->columnSpan(['md' => 1, 'lg' => 4]),
                         Select::make('operation_nature')
+                            ->live()
                             ->label('Natureza da Operação')
                             ->options(OperationNature::toSelectArray())
                             ->searchable()
@@ -226,23 +230,47 @@ class FiscalRuleForm
                     ]),
 
                 Section::make('IBS/CBS')
-                    ->description('Configuração base para montagem do bloco IBS/CBS na NF-e de saída.')
+                    ->description('As regras da reforma ficam disponíveis para conferência. A emissão atual utiliza somente as regras legadas.')
                     ->columnSpanFull()
                     ->columns(['md' => 2, 'lg' => 12])
                     ->schema([
+                        Toggle::make('rtc')
+                            ->label('Regra da reforma tributária (2027)')
+                            ->default(false)->live()->dehydrated(false)
+                            ->afterStateHydrated(fn (Toggle $component, ?FiscalRule $record) => $component->state($record?->ibs_cbs_source !== null))
+                            ->disabled(fn (?FiscalRule $record) => $record !== null)
+                            ->afterStateUpdated(function (Set $set, bool $state) {
+                                $set('ibs_cbs_source', null);
+                                $set('classificacao_tributaria_ibs_cbs', null);
+                                if ($state) {
+                                    $set('valid_from', '2027-01-01');
+                                }
+                            })->columnSpanFull(),
                         Select::make('cst_ibs_cbs')
                             ->label('CST IBS/CBS')
+                            ->live()->required(fn (Get $get) => $get('rtc'))
+                            ->afterStateUpdated(function (Set $set) {
+                                $set('classificacao_tributaria_ibs_cbs', null);
+                                $set('ibs_cbs_source', null);
+                            })
                             ->options(IbsCbsCst::toSelectArray())
                             ->searchable()
                             ->native(false)
                             ->placeholder('Não informar')
                             ->columnSpan(['md' => 1, 'lg' => 4]),
-                        TextInput::make('classificacao_tributaria_ibs_cbs')
+                        Select::make('classificacao_tributaria_ibs_cbs')
                             ->label('Classificação Tributária')
-                            ->maxLength(6)
-                            ->rule('regex:/^[0-9]{6}$/')
-                            ->placeholder('Ex: 000001')
-                            ->helperText('Código cClassTrib com 6 dígitos.')
+                            ->options(function (Get $get, ?FiscalRule $record) {
+                                $options = app(IbsCbsCatalog::class)->options($get('cst_ibs_cbs'), $get('valid_from') ?: today()->toDateString());
+                                if (! $get('rtc') && $record?->classificacao_tributaria_ibs_cbs && $record->cst_ibs_cbs === $get('cst_ibs_cbs')) {
+                                    $options += [$record->classificacao_tributaria_ibs_cbs => $record->classificacao_tributaria_ibs_cbs.' (legado)'];
+                                }
+
+                                return $options;
+                            })->searchable()->live()->native(false)
+                            ->required(fn (Get $get) => $get('rtc') || filled($get('cst_ibs_cbs')))
+                            ->afterStateUpdated(fn (Set $set) => $set('ibs_cbs_source', null))
+                            ->helperText('cClassTrib da NF-e conforme o CST e o início da vigência.')
                             ->columnSpan(['md' => 1, 'lg' => 4]),
                         Select::make('indicador_doacao_ibs_cbs')
                             ->label('Indicador Doação')
@@ -253,7 +281,13 @@ class FiscalRuleForm
                             ->native(false)
                             ->placeholder('Não informar')
                             ->columnSpan(['md' => 1, 'lg' => 4]),
+                        Select::make('ibs_cbs_source')
+                            ->label('Origem das alíquotas')->visible(fn (Get $get) => $get('rtc'))
+                            ->required()->live()->columnSpanFull()
+                            ->options(fn (Get $get) => app(IbsCbsCatalog::class)->sources($get('classificacao_tributaria_ibs_cbs'), $get('operation_nature'), $get('tax_regime')))
+                            ->helperText('Devoluções utilizam a origem. Grupos especiais sem tratamento implementado não ficam disponíveis.'),
                         TextInput::make('aliquota_ibs_estadual')
+                            ->visible(fn (Get $get) => self::usesFixedRates($get))->required(fn (Get $get) => $get('rtc'))
                             ->label('Alíquota IBS Estadual (%)')
                             ->numeric()
                             ->step(0.0001)
@@ -261,6 +295,7 @@ class FiscalRuleForm
                             ->maxValue(100)
                             ->columnSpan(['md' => 1, 'lg' => 4]),
                         TextInput::make('aliquota_ibs_municipal')
+                            ->visible(fn (Get $get) => self::usesFixedRates($get))->required(fn (Get $get) => $get('rtc'))
                             ->label('Alíquota IBS Municipal (%)')
                             ->numeric()
                             ->step(0.0001)
@@ -268,6 +303,7 @@ class FiscalRuleForm
                             ->maxValue(100)
                             ->columnSpan(['md' => 1, 'lg' => 4]),
                         TextInput::make('aliquota_cbs')
+                            ->visible(fn (Get $get) => self::usesFixedRates($get))->required(fn (Get $get) => $get('rtc'))
                             ->label('Alíquota CBS (%)')
                             ->numeric()
                             ->step(0.0001)
@@ -281,6 +317,8 @@ class FiscalRuleForm
                     ->columns(['md' => 2, 'lg' => 12])
                     ->schema([
                         DatePicker::make('valid_from')
+                            ->live()->required(fn (Get $get) => $get('rtc'))
+                            ->minDate(fn (Get $get) => $get('rtc') ? '2027-01-01' : null)
                             ->label('Válida a partir de')
                             ->columnSpan(['md' => 1, 'lg' => 3]),
                         DatePicker::make('valid_until')
@@ -294,6 +332,11 @@ class FiscalRuleForm
                             ->columnSpan(['md' => 2, 'lg' => 6]),
                     ]),
             ]);
+    }
+
+    private static function usesFixedRates(Get $get): bool
+    {
+        return ! $get('rtc') || $get('ibs_cbs_source') === IbsCbsSource::SPECIFIC->value;
     }
 
     private static function isSimplesRegime(?string $regime): bool

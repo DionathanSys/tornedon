@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Settings\Resources\FiscalRules\Tables;
 
 use App\Enum\FiscalDocument\OperationNature;
+use App\Enum\Tax\IbsCbsSource;
 use App\Enum\Tax\StateTaxIndicator;
 use App\Enum\Tax\TaxRegime;
 use Filament\Actions\BulkAction;
@@ -49,6 +50,10 @@ class FiscalRulesTable
                     ->label('CFOP')
                     ->sortable()
                     ->searchable(),
+                TextColumn::make('ibs_cbs_source')
+                    ->label('Origem IBS/CBS')
+                    ->placeholder('Legado')
+                    ->formatStateUsing(fn (string $state) => IbsCbsSource::from($state)->label()),
                 TextColumn::make('ncm_prefix')
                     ->label('Prefixo NCM')
                     ->searchable()

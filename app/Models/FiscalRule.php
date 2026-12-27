@@ -2,7 +2,11 @@
 
 namespace App\Models;
 
+use App\Enum\FiscalDocument\OperationNature;
+use App\Enum\Tax\TaxRegime;
+use App\Services\Fiscal\IbsCbsCatalog;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class FiscalRule extends Model
 {
@@ -25,6 +29,7 @@ class FiscalRule extends Model
         'cst_cofins',
         'cst_ipi',
         'cst_ibs_cbs',
+        'ibs_cbs_source',
         'classificacao_tributaria_ibs_cbs',
         'indicador_doacao_ibs_cbs',
         'aliquota_icms',
@@ -58,16 +63,25 @@ class FiscalRule extends Model
         'aliquota_ibs_estadual' => 'decimal:4',
         'aliquota_ibs_municipal' => 'decimal:4',
         'aliquota_cbs' => 'decimal:4',
-        'operation_nature' => \App\Enum\FiscalDocument\OperationNature::class,
-        'tax_regime' => \App\Enum\Tax\TaxRegime::class,
+        'operation_nature' => OperationNature::class,
+        'tax_regime' => TaxRegime::class,
     ];
 
-    public function company(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    protected static function booted(): void
+    {
+        static::saving(function (self $rule) {
+            if ($rule->ibs_cbs_source !== null) {
+                app(IbsCbsCatalog::class)->validate($rule);
+            }
+        });
+    }
+
+    public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
     }
 
-    public function fiscalProfile(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    public function fiscalProfile(): BelongsTo
     {
         return $this->belongsTo(FiscalProfile::class);
     }

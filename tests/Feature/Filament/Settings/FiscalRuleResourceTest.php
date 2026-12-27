@@ -5,6 +5,7 @@ namespace Tests\Feature\Filament\Settings;
 use App\Enum\FiscalDocument\OperationNature;
 use App\Enum\Tax\TaxRegime;
 use App\Filament\Clusters\Settings\Resources\FiscalRules\FiscalRuleResource;
+use App\Filament\Clusters\Settings\Resources\FiscalRules\Pages\CreateFiscalRule;
 use App\Filament\Clusters\Settings\Resources\FiscalRules\Pages\EditFiscalRule;
 use App\Models\Company;
 use App\Models\FiscalProfile;
@@ -78,6 +79,29 @@ class FiscalRuleResourceTest extends TestCase
         $this->assertNotContains($otherTenantRule->id, $ids);
     }
 
+    public function test_reform_rule_requires_a_matching_classification_and_rate_source(): void
+    {
+        [$user, $company] = $this->createAuthenticatedTenant();
+        $profile = $this->createFiscalProfile($company, $user, TaxRegime::SIMPLES_NACIONAL);
+        Livewire::test(CreateFiscalRule::class)
+            ->set('data.fiscal_profile_id', $profile->id)
+            ->set('data.operation_nature', OperationNature::VENDA_DENTRO_ESTADO->value)
+            ->set('data.cfop', '5102')->set('data.rtc', true)
+            ->set('data.cst_ibs_cbs', '000')->set('data.classificacao_tributaria_ibs_cbs', '000001')
+            ->call('create')->assertHasErrors('data.ibs_cbs_source')
+            ->set('data.ibs_cbs_source', 'category')->call('create')->assertHasNoErrors();
+        $rule = FiscalRule::sole();
+        $this->assertSame('category', $rule->ibs_cbs_source);
+        $this->assertNull($rule->aliquota_cbs);
+        Livewire::test(EditFiscalRule::class, ['record' => (string) $rule->id])
+            ->assertSet('data.rtc', true)->set('data.ibs_cbs_source', 'specific')
+            ->call('save')->assertHasErrors('data.aliquota_cbs')
+            ->set('data.aliquota_ibs_estadual', '0.05')->set('data.aliquota_ibs_municipal', '0.05')
+            ->set('data.aliquota_cbs', '1')->call('save')->assertHasNoErrors()
+            ->set('data.ibs_cbs_source', 'category')->call('save')->assertHasNoErrors();
+        $this->assertNull($rule->fresh()->aliquota_cbs);
+    }
+
     public function test_fiscal_rule_form_preserves_nullable_boolean_criteria(): void
     {
         [$user, $company] = $this->createAuthenticatedTenant();
@@ -120,6 +144,7 @@ class FiscalRuleResourceTest extends TestCase
      */
     private function createAuthenticatedTenant(): array
     {
+        /** @var User $user */
         $user = User::factory()->create([
             'email' => 'fiscal-rule-admin@example.com',
             'is_admin' => true,
