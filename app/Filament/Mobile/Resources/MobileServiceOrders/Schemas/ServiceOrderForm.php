@@ -9,6 +9,7 @@ use App\Enum\ServiceOrder\Type;
 use App\Filament\Clusters\Sales\Resources\Components\DiscountAmountField;
 use App\Filament\Clusters\Sales\Resources\Components\SelectPartner;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\RelationManagers\ItemsRelationManager;
+use App\Filament\Forms\Components\PaymentConditionFields;
 use App\Filament\Mobile\Resources\MobileServiceOrders\Pages\EditMobileServiceOrder;
 use App\Filament\RelationManagers\AttachmentsRelationManager;
 use App\Models\CompanyPreference;
@@ -191,6 +192,11 @@ class ServiceOrderForm
                                             ->formatStateUsing(fn ($state) => $state ?? Filament::getTenant()->service_provision_location)
                                             ->helperText('Cidade - UF')
                                             ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
+                                        TextInput::make('service_city_code')->label('Município fiscal da prestação (IBGE)')
+                                            ->nullable()->maxLength(7)->rule('regex:/^[0-9]{7}$/D')
+                                            ->helperText('Vazio usa o município do Perfil Fiscal/empresa, sem inferir pelo texto do local.')
+                                            ->columnSpanFull()
+                                            ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
                                     ]),
                                 ComponentsLivewire::make(ItemsRelationManager::class, fn (ServiceOrder $record) => [
                                     'ownerRecord' => $record,
@@ -299,7 +305,7 @@ class ServiceOrderForm
                                         Filament::getTenant()->id,
                                         null,
                                     )['payment_method']),
-                                \App\Filament\Forms\Components\PaymentConditionFields::make(),
+                                PaymentConditionFields::make(),
                                 Select::make('payment_condition')->live()
                                     ->label('Condição de Pagamento')
                                     ->columnSpan(['md' => 2, 'lg' => 4])

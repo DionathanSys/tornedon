@@ -19,7 +19,7 @@ final class FiscalRevenueCategoryResolver
         $document = $item->fiscalDocument;
         $company = $document->company;
         $product = ! $document->isNfse();
-        $record = $data ? $data->products->get($item->product_id) : ($product
+        $record = $data ? ($product ? $data->products->get($item->product_id) : $data->services->get($item->service_id)) : ($product
             ? Product::whereBelongsTo($company)->find($item->product_id)
             : Service::whereBelongsTo($company)->find($item->service_id));
         if (! $record) {

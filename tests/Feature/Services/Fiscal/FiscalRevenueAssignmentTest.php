@@ -272,9 +272,13 @@ class FiscalRevenueAssignmentTest extends TestCase
             ->set('data.fiscal_revenue_category_id', $serviceCategory->id)
             ->set('data.ibs_cbs_classification_code', '000001')
             ->set('data.ibs_cbs_operation_code', '000001')
+            ->set('data.iss_withheld', '0')
+            ->set('data.ibs_cbs_personal_use', '0')
             ->call('save')->assertHasNoErrors();
         $this->assertSame($serviceCategory->id, $service->fresh()->fiscal_revenue_category_id);
         $this->assertSame('000001', $service->fresh()->ibs_cbs_operation_code);
+        $this->assertFalse($service->fresh()->iss_withheld);
+        $this->assertFalse($service->fresh()->ibs_cbs_personal_use);
         Livewire::test(ListServices::class)
             ->callTableBulkAction('assignFiscalRevenueCategory', [$service], ['fiscal_revenue_category_id' => null])
             ->assertHasNoErrors();

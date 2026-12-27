@@ -11,9 +11,11 @@ use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\IntegranotasRateLimiter;
 use App\Services\Fiscal\NfseConfigService;
 use App\Services\FiscalDocument\Resolvers\NfseEmissionCityResolver;
+use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Traits\HandlesActionResponse;
 use CloudDfe\SdkPHP\Nfse;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -67,6 +69,14 @@ class SendNfseAction
                     'fiscal_document_id' => $fiscalDocument->id,
                     'status_atual' => $fiscalDocument->nfse_status?->value,
                 ]);
+
+                return false;
+            }
+
+            try {
+                app(InvoiceServiceCompatibilityService::class)->ensureForDocument($fiscalDocument);
+            } catch (ValidationException $exception) {
+                $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
                 return false;
             }

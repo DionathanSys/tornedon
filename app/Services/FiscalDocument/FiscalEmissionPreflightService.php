@@ -15,6 +15,7 @@ use App\Services\FiscalDocument\Resolvers\FiscalEmissionScenarioResolver;
 use App\Services\FiscalDocument\Resolvers\NfseEmissionCityResolver;
 use App\Services\FiscalDocument\Resolvers\NfsePayloadBuilderResolver;
 use App\Services\FiscalDocument\Validators\FiscalProfileValidator;
+use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Traits\HandlesServiceResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
@@ -63,6 +64,14 @@ class FiscalEmissionPreflightService
 
         if (! $this->canProceedInCurrentStatus($document, $allowQueuedStatus)) {
             $this->setError('Documento fiscal não pode seguir para emissão no estado atual.');
+
+            return null;
+        }
+
+        try {
+            app(InvoiceServiceCompatibilityService::class)->ensureForDocument($document);
+        } catch (ValidationException $exception) {
+            $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
             return null;
         }

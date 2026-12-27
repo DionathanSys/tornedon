@@ -322,6 +322,11 @@ class ServiceOrderForm
                                             ->formatStateUsing(fn ($state) => $state ?? Filament::getTenant()->service_provision_location)
                                             ->helperText('Cidade - UF')
                                             ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
+                                        TextInput::make('service_city_code')->label('Município fiscal da prestação (IBGE)')
+                                            ->nullable()->maxLength(7)->rule('regex:/^[0-9]{7}$/D')
+                                            ->helperText('Deixe vazio para usar o município do Perfil Fiscal/empresa. Não é deduzido do texto do local.')
+                                            ->columnSpan(['md' => 2, 'lg' => 3])
+                                            ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
                                     ]),
 
                                 ComponentsLivewire::make(ItemsRelationManager::class, fn (ServiceOrder $record) => [

@@ -32,6 +32,8 @@ class Service extends Model
         'cnae_code',
         'municipal_tax_code',
         'iss_exigibility',
+        'iss_withheld',
+        'ibs_cbs_personal_use',
         'ncm_code',
         'cfop_code',
         'origin_code',
@@ -46,15 +48,17 @@ class Service extends Model
     ];
 
     protected $casts = [
-        'price'            => MoneyCast::class,
-        'min_sale_price'   => MoneyCast::class,
+        'price' => MoneyCast::class,
+        'min_sale_price' => MoneyCast::class,
         'accept_customer_discount' => 'boolean',
-        'cost'             => MoneyCast::class,
-        'tax_rate'         => 'decimal:2',
-        'is_active'        => 'boolean',
-        'requires_approval'=> 'boolean',
-        'additional_info'  => 'array',
-        'iss_exigibility'  => IssExigibility::class,
+        'cost' => MoneyCast::class,
+        'tax_rate' => 'decimal:2',
+        'is_active' => 'boolean',
+        'requires_approval' => 'boolean',
+        'additional_info' => 'array',
+        'iss_exigibility' => IssExigibility::class,
+        'iss_withheld' => 'boolean',
+        'ibs_cbs_personal_use' => 'boolean',
     ];
 
     /* ==============================

@@ -27,6 +27,7 @@ use App\Services\Invoice\InvoiceActionEligibilityService;
 use App\Services\Invoice\InvoiceCompositionService;
 use App\Services\Invoice\InvoiceDiscountService;
 use App\Services\Invoice\InvoiceService;
+use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Support\Financial\InstallmentSchedule;
 use App\Support\Financial\PaymentTerms;
 use App\Traits\HandlesActionResponse;
@@ -90,6 +91,8 @@ class ConfirmInvoiceAction
             if (! $this->validateCanConfirm()) {
                 return null;
             }
+
+            app(InvoiceServiceCompatibilityService::class)->ensureCompatible($this->invoice);
 
             $paymentMethod = PaymentMethod::from((string) $data['payment_method']);
             $paymentCondition = $this->resolvePaymentCondition($paymentMethod, $data);
@@ -228,7 +231,7 @@ class ConfirmInvoiceAction
 
             return $result;
         } catch (ValidationException $e) {
-            $this->setError($e->getMessage(), $e->errors());
+            $this->setError(collect($e->errors())->flatten()->first() ?: $e->getMessage(), $e->errors());
 
             return null;
         } catch (Throwable $e) {

@@ -339,7 +339,7 @@ class BuildNfseMunicipalPayloadAction implements NfsePayloadBuilder
                 $servico['codigo_municipio'] = $municipioPrestador;
             }
 
-            $municipioPrestacao = preg_replace('/\D/', '', (string) ($profile?->default_service_city_code ?? ''));
+            $municipioPrestacao = preg_replace('/\D/', '', (string) ($fiscalDocument->items->first()?->fiscal_snapshot['service_city_code'] ?? $profile?->default_service_city_code ?? ''));
             if ($municipioPrestacao === '') {
                 $municipioPrestacao = $municipioPrestador;
             }

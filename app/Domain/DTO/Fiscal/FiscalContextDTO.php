@@ -38,6 +38,7 @@ class FiscalContextDTO
         public readonly ?string $issExigibility = null,
         public readonly ?float $serviceTaxRate = null, // aliquota ISS do cadastro do serviço
         public readonly ?string $ibsCbsClassification = null,
+        public readonly ?bool $serviceIssWithheld = null,
     ) {}
 
     public static function fromFiscalDocumentItem(
@@ -125,6 +126,7 @@ class FiscalContextDTO
             serviceCode: $service?->service_code,
             issExigibility: $service?->iss_exigibility?->value ?? $item->iss_exigibility,
             serviceTaxRate: $service?->tax_rate !== null ? (float) $service->tax_rate : null,
+            serviceIssWithheld: $service?->iss_withheld,
         );
     }
 
@@ -182,6 +184,7 @@ class FiscalContextDTO
             'service_code' => $this->serviceCode,
             'iss_exigibility' => $this->issExigibility,
             'service_tax_rate' => $this->serviceTaxRate,
+            'service_iss_withheld' => $this->serviceIssWithheld,
             'ibs_cbs_classification' => $this->ibsCbsClassification,
         ];
     }

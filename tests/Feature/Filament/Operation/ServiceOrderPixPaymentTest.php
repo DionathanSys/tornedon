@@ -104,6 +104,28 @@ class ServiceOrderPixPaymentTest extends TestCase
         $this->assertDatabaseCount('pix_charges', 1);
     }
 
+    public function test_incompatible_services_roll_back_pix_closing_even_without_fiscal_emission(): void
+    {
+        $first = $this->order->items()->first()->service;
+        $first->update(['municipal_tax_code' => '14.01', 'nbs_code' => '123456789', 'tax_rate' => 5, 'iss_withheld' => false]);
+        $other = Service::factory()->create(['company_id' => $this->company->id, 'created_by' => $this->user->id,
+            'price' => 100, 'municipal_tax_code' => '14.01', 'nbs_code' => '123456789', 'tax_rate' => 5, 'iss_withheld' => true]);
+        $this->order->items()->create(['service_id' => $other->id, 'quantity' => 1, 'unit_price' => 100, 'created_by' => $this->user->id]);
+        $before = $this->order->fresh()->getRawOriginal();
+        try {
+            app(ServiceOrderPixPaymentWorkflow::class)->execute($this->order, $this->user);
+            $this->fail('A guarda fiscal deve anteceder a confirmação e a cobrança PIX.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('retenção ISS', $exception->getMessage());
+        }
+        $this->assertSame($before, $this->order->fresh()->getRawOriginal());
+        $this->assertDatabaseCount('invoices', 0);
+        $this->assertDatabaseCount('account_receivables', 0);
+        $this->assertDatabaseCount('pix_charges', 0);
+        $this->assertDatabaseCount('fiscal_documents', 0);
+        Queue::assertNotPushed(RegisterPixChargeJob::class);
+    }
+
     public function test_integrabancos_payment_is_visible_and_creates_exactly_one_financial_receipt(): void
     {
         $charge = app(ServiceOrderPixPaymentWorkflow::class)->execute($this->order, $this->user);

@@ -61,6 +61,7 @@ class ServiceOrder extends Model
         'solution',
         'equipment_id',
         'location',
+        'service_city_code',
         'customer_observations',
         'reported_by_name',
         'reported_by_role',

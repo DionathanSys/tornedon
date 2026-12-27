@@ -37,6 +37,8 @@ class ServiceValidator
             'origin_code' => 'nullable|string|max:2',
             'unit_of_measure' => 'nullable|string|max:10',
             'iss_exigibility' => ['nullable', Rule::in($issValues)],
+            'iss_withheld' => 'nullable|boolean',
+            'ibs_cbs_personal_use' => 'nullable|boolean',
             'additional_info' => 'nullable|array',
         ];
     }
@@ -52,7 +54,7 @@ class ServiceValidator
     public static function validateCreate(array $data): array
     {
         Log::debug('Iniciando validacao para criacao de servico', [
-            'metodo' => __METHOD__ . '@' . __LINE__,
+            'metodo' => __METHOD__.'@'.__LINE__,
             'campos' => array_keys($data),
         ]);
 
@@ -90,7 +92,7 @@ class ServiceValidator
     public static function validateUpdate(array $data, ?int $serviceId = null, ?int $companyId = null): array
     {
         Log::debug('Iniciando validacao para atualizacao de servico', [
-            'metodo' => __METHOD__ . '@' . __LINE__,
+            'metodo' => __METHOD__.'@'.__LINE__,
             'service_id' => $serviceId,
             'campos' => array_keys($data),
         ]);

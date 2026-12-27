@@ -7,6 +7,7 @@ use App\Enum\Payment\Method as PaymentMethod;
 use App\Enum\ServiceOrder\Priority;
 use App\Enum\ServiceOrder\State;
 use App\Enum\ServiceOrder\Type;
+use App\Support\Financial\PaymentTerms;
 use App\Support\ServiceOrderTravelData;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -25,6 +26,7 @@ class ServiceOrderValidator
             'solution' => 'nullable|string',
             'equipment_id' => 'nullable|integer|exists:equipments,id',
             'location' => 'nullable|string|max:255',
+            'service_city_code' => ['nullable', 'string', 'regex:/^[0-9]{7}$/D'],
             'customer_observations' => 'nullable|string',
             'entry_mileage' => 'nullable|integer|min:0|max:4294967295',
             'defects' => 'sometimes|array|max:100',
@@ -85,7 +87,7 @@ class ServiceOrderValidator
             'priority' => ['required', Rule::enum(Priority::class)],
             'type' => ['required', Rule::enum(Type::class)],
             'payment_condition' => 'nullable|string|max:100',
-            ...\App\Support\Financial\PaymentTerms::rules(),
+            ...PaymentTerms::rules(),
             'status' => ['required', Rule::enum(State::class)],
         ]);
 
@@ -114,7 +116,7 @@ class ServiceOrderValidator
             'priority' => ['sometimes', 'required', Rule::enum(Priority::class)],
             'type' => ['sometimes', 'required', Rule::enum(Type::class)],
             'payment_condition' => ['nullable', Rule::enum(PaymentCondition::class)],
-            ...\App\Support\Financial\PaymentTerms::rules(),
+            ...PaymentTerms::rules(),
         ]);
 
         // Adiciona validação de number apenas se o campo estiver presente nos dados

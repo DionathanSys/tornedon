@@ -12,9 +12,11 @@ use App\Models\NfeSequence;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\IntegranotasRateLimiter;
 use App\Services\Fiscal\NfeConfigService;
+use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Traits\HandlesActionResponse;
 use CloudDfe\SdkPHP\Nfe;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Orquestra o envio de uma NF-e à API IntegraNotas:
@@ -67,6 +69,14 @@ class SendNfeAction
                     'fiscal_document_id' => $fiscalDocument->id,
                     'status_atual' => $fiscalDocument->nfe_status?->value,
                 ]);
+
+                return false;
+            }
+
+            try {
+                app(InvoiceServiceCompatibilityService::class)->ensureForDocument($fiscalDocument);
+            } catch (ValidationException $exception) {
+                $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
                 return false;
             }

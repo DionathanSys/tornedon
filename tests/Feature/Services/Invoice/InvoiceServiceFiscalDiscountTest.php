@@ -694,10 +694,10 @@ class InvoiceServiceFiscalDiscountTest extends TestCase
             'service_code' => 'SRV-MULTI-002',
             'name' => 'Treinamento operacional',
             'price' => 150,
-            'tax_rate' => 4,
-            'nbs_code' => '222222222',
-            'cnae_code' => '8599604',
-            'municipal_tax_code' => '08.02',
+            'tax_rate' => 3,
+            'nbs_code' => '111111111',
+            'cnae_code' => '6201500',
+            'municipal_tax_code' => '01.01',
             'is_active' => true,
         ]);
 
@@ -748,10 +748,10 @@ class InvoiceServiceFiscalDiscountTest extends TestCase
             'service_code' => 'SRV-SELECT-001',
             'name' => 'Diagnóstico técnico',
             'price' => 100,
-            'tax_rate' => 3,
-            'nbs_code' => '111111111',
-            'cnae_code' => '6201500',
-            'municipal_tax_code' => '01.01',
+            'tax_rate' => 4,
+            'nbs_code' => '222222222',
+            'cnae_code' => '8599604',
+            'municipal_tax_code' => '08.02',
             'is_active' => true,
         ]);
 

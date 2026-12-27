@@ -394,6 +394,11 @@ class InvoiceService
                     'customer',
                 ]);
 
+                $serviceCompatibility = app(InvoiceServiceCompatibilityService::class)->ensureCompatible(
+                    $invoice, $fiscalData['issued_at'] ?? $invoice->invoice_date,
+                    isset($fiscalData['nfse_model']) ? (string) $fiscalData['nfse_model'] : null,
+                );
+
                 // ------------------------------------------------------------------
                 // 1. Criar cabeçalho do Documento Fiscal via FiscalDocumentService
                 // ------------------------------------------------------------------
@@ -457,7 +462,7 @@ class InvoiceService
                 $items = [];
 
                 if ($documentType === DocumentModel::NFSE->value) {
-                    $items[] = $this->buildSingleNfseItem($invoice, $fiscalDocument, $fiscalData);
+                    $items[] = $this->buildSingleNfseItem($invoice, $fiscalDocument, $fiscalData, $serviceCompatibility);
                 } else {
                     foreach ($invoice->requisitions as $requisition) {
                         foreach ($requisition->items as $reqItem) {
@@ -808,7 +813,7 @@ class InvoiceService
         return str_pad($sequence->last_number, 6, '0', STR_PAD_LEFT);
     }
 
-    private function buildSingleNfseItem(Invoice $invoice, FiscalDocument $fiscalDocument, array $fiscalData = []): array
+    private function buildSingleNfseItem(Invoice $invoice, FiscalDocument $fiscalDocument, array $fiscalData = [], array $compatibility = []): array
     {
         $profile = $invoice->company?->fiscalProfile;
 
@@ -920,6 +925,8 @@ class InvoiceService
             'iss_rate' => $issRate !== null ? (float) $issRate : null,
             'included_in_total' => true,
             'fiscal_snapshot' => [
+                'service_compatibility' => $compatibility,
+                'service_city_code' => $compatibility['signature']['service_city_code'] ?? null,
                 'aggregation_mode' => 'single_nfse_item_from_invoice',
                 'invoice_id' => $invoice->id,
                 'service_order_ids' => $sourceItems

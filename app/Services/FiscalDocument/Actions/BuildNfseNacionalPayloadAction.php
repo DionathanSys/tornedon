@@ -27,8 +27,7 @@ use Illuminate\Support\Facades\Log;
  * - sem exportação (uf ≠ EX)
  * - sem blocos especiais (contingência, intermediário, obra, etc.)
  */
-class BuildNfseNacionalPayloadAction
-    implements NfsePayloadBuilder
+class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
 {
     use HandlesActionResponse;
 
@@ -47,11 +46,11 @@ class BuildNfseNacionalPayloadAction
         try {
             Log::debug('BuildNfseNacionalPayloadAction: iniciando montagem de payload', [
                 'fiscal_document_id' => $fiscalDocument->id,
-                'company_id'         => $fiscalDocument->company_id,
-                'customer_id'        => $fiscalDocument->customer_id,
-                'items_count'        => $fiscalDocument->items->count(),
-                'rps_number'         => $fiscalDocument->rps_number,
-                'rps_series'         => $fiscalDocument->rps_series,
+                'company_id' => $fiscalDocument->company_id,
+                'customer_id' => $fiscalDocument->customer_id,
+                'items_count' => $fiscalDocument->items->count(),
+                'rps_number' => $fiscalDocument->rps_number,
+                'rps_series' => $fiscalDocument->rps_series,
             ]);
 
             $fiscalDocument->loadMissing([
@@ -62,10 +61,10 @@ class BuildNfseNacionalPayloadAction
                 'fiscalProfile',
             ]);
 
-            $company  = $fiscalDocument->company;
+            $company = $fiscalDocument->company;
             $customer = $fiscalDocument->customer;
-            $address  = $customer?->resolveAddressForCompany($fiscalDocument->company_id);
-            $profile  = $fiscalDocument->fiscalProfile ?? $company->fiscalProfile;
+            $address = $customer?->resolveAddressForCompany($fiscalDocument->company_id);
+            $profile = $fiscalDocument->fiscalProfile ?? $company->fiscalProfile;
 
             $issuedAt = now()->format('Y-m-d\TH:i:sP');
 
@@ -86,8 +85,9 @@ class BuildNfseNacionalPayloadAction
                 $this->setError('NFS-e Nacional V1 não suporta emissão para exterior (UF = EX).');
                 Log::warning('BuildNfseNacionalPayloadAction: exportação bloqueada na V1', [
                     'fiscal_document_id' => $fiscalDocument->id,
-                    'uf'                 => $uf,
+                    'uf' => $uf,
                 ]);
+
                 return null;
             }
 
@@ -109,18 +109,19 @@ class BuildNfseNacionalPayloadAction
                 $this->setError('NFS-e nacional requer série RPS válida para emissão.');
                 Log::warning('BuildNfseNacionalPayloadAction: série RPS inválida', [
                     'fiscal_document_id' => $fiscalDocument->id,
-                    'rps_series'         => $fiscalDocument->rps_series,
+                    'rps_series' => $fiscalDocument->rps_series,
                 ]);
+
                 return null;
             }
 
             $payload = [
-                'data_emissao'  => $issuedAt,
-                'numero'        => (string) $fiscalDocument->rps_number,
-                'serie'         => $serie,
+                'data_emissao' => $issuedAt,
+                'numero' => (string) $fiscalDocument->rps_number,
+                'serie' => $serie,
                 'tipo_emitente' => IssuerType::PROVIDER->value,
-                'tomador'       => $tomador,
-                'servico'       => $servico,
+                'tomador' => $tomador,
+                'servico' => $servico,
             ];
 
             // Data de competência
@@ -165,16 +166,16 @@ class BuildNfseNacionalPayloadAction
             // ------------------------------------------------------------------
             // Validate assembled payload before returning
             // ------------------------------------------------------------------
-            $validator = new NfseNacionalV1Validator();
+            $validator = new NfseNacionalV1Validator;
             $validationErrors = $validator->validate($payload);
 
             if ($validationErrors !== []) {
                 $firstError = collect($validationErrors)->flatten()->first();
-                $this->setError('Payload NFS-e Nacional V1 inválido: ' . ($firstError ?? 'erro de validação'));
+                $this->setError('Payload NFS-e Nacional V1 inválido: '.($firstError ?? 'erro de validação'));
 
                 Log::warning('BuildNfseNacionalPayloadAction: payload falhou na validação V1', [
                     'fiscal_document_id' => $fiscalDocument->id,
-                    'errors'             => $validationErrors,
+                    'errors' => $validationErrors,
                 ]);
 
                 return null;
@@ -182,27 +183,28 @@ class BuildNfseNacionalPayloadAction
 
             Log::info('BuildNfseNacionalPayloadAction: payload montado com sucesso', [
                 'fiscal_document_id' => $fiscalDocument->id,
-                'rps_number'         => $payload['numero'] ?? null,
-                'items_count'        => $fiscalDocument->items->count(),
-                'valor_total'        => $payload['servico']['valor_servicos'] ?? 0,
-                'codigo_servico'     => $payload['servico']['codigo'] ?? null,
-                'codigo_nbs'         => $payload['servico']['codigo_nbs'] ?? null,
+                'rps_number' => $payload['numero'] ?? null,
+                'items_count' => $fiscalDocument->items->count(),
+                'valor_total' => $payload['servico']['valor_servicos'] ?? 0,
+                'codigo_servico' => $payload['servico']['codigo'] ?? null,
+                'codigo_nbs' => $payload['servico']['codigo_nbs'] ?? null,
             ]);
 
             $this->setSuccess();
+
             return $payload;
         } catch (\Exception $e) {
-            $msgErro = 'Erro ao montar payload NFS-e nacional: ' . $e->getMessage();
+            $msgErro = 'Erro ao montar payload NFS-e nacional: '.$e->getMessage();
             $this->setError($msgErro);
 
             Log::error('BuildNfseNacionalPayloadAction: exceção capturada', [
-                'metodo'             => __METHOD__ . '@' . __LINE__,
+                'metodo' => __METHOD__.'@'.__LINE__,
                 'fiscal_document_id' => $fiscalDocument->id,
-                'company_id'         => $fiscalDocument->company_id,
-                'customer_id'        => $fiscalDocument->customer_id,
-                'exception'          => $e->getMessage(),
-                'erro_classe'        => get_class($e),
-                'trace'              => $e->getTraceAsString(),
+                'company_id' => $fiscalDocument->company_id,
+                'customer_id' => $fiscalDocument->customer_id,
+                'exception' => $e->getMessage(),
+                'erro_classe' => get_class($e),
+                'trace' => $e->getTraceAsString(),
             ]);
 
             return null;
@@ -222,6 +224,7 @@ class BuildNfseNacionalPayloadAction
     {
         if ($customer === null) {
             $this->setError('NFS-e nacional requer tomador de serviço.');
+
             return null;
         }
 
@@ -255,21 +258,22 @@ class BuildNfseNacionalPayloadAction
             Log::warning('BuildNfseNacionalPayloadAction: endereço do tomador ausente', [
                 'customer_id' => $customer->id,
             ]);
+
             return null;
         }
 
-        $logradouro      = trim((string) ($address->street ?? ''));
-        $numero          = trim((string) ($address->number ?? ''));
-        $bairro          = trim((string) ($address->neighborhood ?? ''));
+        $logradouro = trim((string) ($address->street ?? ''));
+        $numero = trim((string) ($address->number ?? ''));
+        $bairro = trim((string) ($address->neighborhood ?? ''));
         $codigoMunicipio = preg_replace('/\D/', '', (string) ($address->city_code ?? ''));
-        $uf              = trim((string) ($address->state ?? ''));
-        $cep             = preg_replace('/\D/', '', (string) ($address->postal_code ?? ''));
+        $uf = trim((string) ($address->state ?? ''));
+        $cep = preg_replace('/\D/', '', (string) ($address->postal_code ?? ''));
 
         $requiredAddressFields = [
-            'logradouro'       => $logradouro,
-            'numero'           => $numero,
-            'bairro'           => $bairro,
-            'uf'               => $uf,
+            'logradouro' => $logradouro,
+            'numero' => $numero,
+            'bairro' => $bairro,
+            'uf' => $uf,
         ];
 
         foreach ($requiredAddressFields as $field => $value) {
@@ -277,17 +281,18 @@ class BuildNfseNacionalPayloadAction
                 $this->setError("NFS-e nacional requer o campo {$field} no endereço do tomador.");
                 Log::warning('BuildNfseNacionalPayloadAction: endereço do tomador incompleto', [
                     'customer_id' => $customer->id,
-                    'field'       => $field,
+                    'field' => $field,
                 ]);
+
                 return null;
             }
         }
 
         $endereco = [
             'logradouro' => $logradouro,
-            'numero'     => $numero,
-            'bairro'     => $bairro,
-            'uf'         => $uf,
+            'numero' => $numero,
+            'bairro' => $bairro,
+            'uf' => $uf,
         ];
 
         $complemento = trim((string) ($address->complement ?? ''));
@@ -321,15 +326,16 @@ class BuildNfseNacionalPayloadAction
             Log::warning('BuildNfseNacionalPayloadAction: validação falhou - sem itens', [
                 'fiscal_document_id' => $fiscalDocument->id,
             ]);
+
             return null;
         }
 
         // Primeiro item como referência de código/discriminação
         $firstItem = $items->first();
-        $taxData   = $firstItem->tax_data ?? [];
+        $taxData = $firstItem->tax_data ?? [];
 
         $valorServicosTotal = $items->sum(fn ($i) => round((float) $i->total_price, 2));
-        $discriminacoes     = $items->map(fn ($i) => trim((string) $i->description))
+        $discriminacoes = $items->map(fn ($i) => trim((string) $i->description))
             ->filter()
             ->implode("\n");
 
@@ -356,6 +362,7 @@ class BuildNfseNacionalPayloadAction
             Log::warning('BuildNfseNacionalPayloadAction: código de serviço vazio', [
                 'fiscal_document_id' => $fiscalDocument->id,
             ]);
+
             return null;
         }
 
@@ -364,6 +371,7 @@ class BuildNfseNacionalPayloadAction
             Log::warning('BuildNfseNacionalPayloadAction: código NBS vazio', [
                 'fiscal_document_id' => $fiscalDocument->id,
             ]);
+
             return null;
         }
 
@@ -371,22 +379,23 @@ class BuildNfseNacionalPayloadAction
             $this->setError('NFS-e Nacional requer valor de serviços maior que zero.');
             Log::warning('BuildNfseNacionalPayloadAction: valor total zerado', [
                 'fiscal_document_id' => $fiscalDocument->id,
-                'valor_total'        => $valorServicosTotal,
-                'items_count'        => $items->count(),
+                'valor_total' => $valorServicosTotal,
+                'items_count' => $items->count(),
             ]);
+
             return null;
         }
 
         $servico = [
-            'codigo'         => $serviceCode,
-            'discriminacao'  => substr($discriminacao, 0, 2000),
-            'codigo_nbs'     => $nbsCode,
+            'codigo' => $serviceCode,
+            'discriminacao' => substr($discriminacao, 0, 2000),
+            'codigo_nbs' => $nbsCode,
             'valor_servicos' => round($valorServicosTotal, 2),
         ];
 
         // Endereço/local de prestação
         $companyAddress = $company->address ?? [];
-        $municipioPrestador = $profile?->default_service_city_code
+        $municipioPrestador = $firstItem->fiscal_snapshot['service_city_code'] ?? $profile?->default_service_city_code
             ?? $companyAddress['city_code']
             ?? null;
         $municipioPrestacao = $municipioPrestador;
@@ -408,7 +417,7 @@ class BuildNfseNacionalPayloadAction
         // Tributos municipais (ISS)
         // ------------------------------------------------------------------
         $issRetido = (bool) ($firstItem->iss_withheld ?? $profile?->iss_withheld_default ?? false);
-        $aliquota  = (float) ($firstItem->iss_rate ?? $profile?->iss_rate_default ?? 0);
+        $aliquota = (float) ($firstItem->iss_rate ?? $profile?->iss_rate_default ?? 0);
 
         $tributosMunicipais = [
             'tipo_operacao' => MunicipalTaxOperationType::TAXABLE_IN_MUNICIPALITY->value,
@@ -431,7 +440,7 @@ class BuildNfseNacionalPayloadAction
         $cstDefault = $profile?->nfse_nacional_cst_default ?? null;
 
         $tributosNacionais = [
-            'cst'           => $taxData['cst'] ?? $cstDefault ?? '00',
+            'cst' => $taxData['cst'] ?? $cstDefault ?? '00',
             'tipo_retencao' => NationalWithholdingType::NOT_WITHHELD->value,
         ];
 
@@ -511,6 +520,7 @@ class BuildNfseNacionalPayloadAction
                 if ($cleaned !== []) {
                     $result[$key] = $cleaned;
                 }
+
                 continue;
             }
 

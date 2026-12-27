@@ -39,6 +39,7 @@ use App\Models\ProductionOrder;
 use App\Models\ProductStock;
 use App\Models\SaleTemplate;
 use App\Models\Service;
+use App\Models\ServiceOrder;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\Access\CompanyTeamService;
@@ -110,6 +111,31 @@ class QuickSalesTest extends TestCase
     {
         return ['sale_template_id' => $this->template->id, 'customer_id' => $this->customer->id, 'sale_date' => today()->toDateString(),
             'items' => [['catalog_id' => $this->service->id, 'quantity' => 2, 'unit_price' => 100, 'discount_amount' => 10]], 'description' => 'Serviço avulso'];
+    }
+
+    public function test_finalization_cannot_use_a_representative_service_to_hide_incompatible_items(): void
+    {
+        $this->service->update(['municipal_tax_code' => '14.01', 'nbs_code' => '123456789', 'tax_rate' => 5, 'iss_withheld' => false]);
+        $other = Service::factory()->create(['company_id' => $this->company->id, 'created_by' => $this->bpo->id,
+            'price' => 100, 'municipal_tax_code' => '14.01', 'nbs_code' => '123456789', 'tax_rate' => 5, 'iss_withheld' => true]);
+        $order = ServiceOrder::factory()->create(['company_id' => $this->company->id, 'customer_id' => $this->customer->id,
+            'created_by' => $this->bpo->id, 'status' => State::OPEN]);
+        foreach ([$this->service, $other] as $service) {
+            $order->items()->create(['service_id' => $service->id, 'quantity' => 1, 'unit_price' => 100, 'created_by' => $this->bpo->id]);
+        }
+        $sale = $this->workflow->saveExisting($this->bpo, $this->company, ['sale_template_id' => $this->template->id,
+            'source_type' => 'service_order', 'source_id' => $order->id], (string) Str::uuid());
+        $before = $sale->source()->getRawOriginal();
+        try {
+            $this->workflow->finalize($this->bpo, $this->company, $sale->id, $sale->revision, $this->payment());
+            $this->fail('A finalização BPO deve respeitar a guarda fiscal de todos os itens.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('retenção ISS', $exception->getMessage());
+        }
+        $this->assertSame($before, $sale->fresh()->source()->getRawOriginal());
+        $this->assertDatabaseCount('invoices', 0);
+        $this->assertDatabaseCount('fiscal_documents', 0);
+        $this->assertDatabaseCount('account_receivables', 0);
     }
 
     private function payment(string $policy = 'create_receivable'): array

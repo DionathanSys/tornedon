@@ -44,6 +44,15 @@ final class FiscalRevenueFields
                 return $options;
             })->columnSpanFull();
         if ($type === 'service') {
+            $fields[] = Select::make('iss_withheld')->label('ISS retido neste serviço')->nullable()
+                ->options(['1' => 'Sim', '0' => 'Não'])->placeholder('Herdar do Perfil Fiscal')
+                ->formatStateUsing(fn ($state) => $state === null ? null : ($state ? '1' : '0'))
+                ->dehydrateStateUsing(fn ($state) => filled($state) ? (bool) (int) $state : null);
+            $fields[] = Select::make('ibs_cbs_personal_use')->label('Uso ou consumo pessoal (IBS/CBS)')->nullable()
+                ->options(['1' => 'Sim', '0' => 'Não'])->placeholder('Não informado')
+                ->helperText('Informe com o contador. Consumidor final não determina automaticamente uso pessoal.')
+                ->formatStateUsing(fn ($state) => $state === null ? null : ($state ? '1' : '0'))
+                ->dehydrateStateUsing(fn ($state) => filled($state) ? (bool) (int) $state : null);
             $fields[] = TextInput::make('ibs_cbs_operation_code')->label('Indicador de operação (cIndOp)')
                 ->nullable()->maxLength(6)->rule('regex:/^[0-9]{6}$/D')
                 ->helperText('Seis dígitos, conforme orientação fiscal.')->columnSpanFull();

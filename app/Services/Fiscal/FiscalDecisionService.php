@@ -232,7 +232,7 @@ class FiscalDecisionService
             ?? $profile?->iss_rate_default
             ?? 0;
 
-        $issRetido = $profile?->iss_withheld_default ?? false;
+        $issRetido = $context->serviceIssWithheld ?? $profile?->iss_withheld_default ?? false;
 
         $issExigibilidade = $context->issExigibility ?? '1'; // 1 = Exigível
 
