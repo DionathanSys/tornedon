@@ -230,7 +230,7 @@ class FiscalDocumentForm
                                         DatePicker::make('issued_at')
                                             ->label('Data de Emissão')
                                             ->helperText(fn (Get $get): ?string => $get('document_type') === DocumentModel::NFE->value
-                                                ? 'Na NF-e, a data do rascunho será atualizada para a data do envio aceito para processamento.'
+                                                ? 'RTC de 2027 conserva a data declarada e sua vigência fiscal. Revise-a antes do cálculo; não há troca silenciosa para a data atual.'
                                                 : null)
                                             ->displayFormat('d/m/Y')
                                             ->default(now())

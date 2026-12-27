@@ -38,7 +38,12 @@ class FiscalEmissionPreflightService
         return $this->validate($document, true);
     }
 
-    private function validate(FiscalDocument $document, bool $allowQueuedStatus): ?FiscalEmissionPreflightResult
+    public function validateForInspection(FiscalDocument $document): ?FiscalEmissionPreflightResult
+    {
+        return $this->validate($document, false, false);
+    }
+
+    private function validate(FiscalDocument $document, bool $allowQueuedStatus, bool $prepareEffects = true): ?FiscalEmissionPreflightResult
     {
         $this->resetResponse();
         $invoice = $document->invoice_id ? $document->invoice()->first() : null;
@@ -71,6 +76,7 @@ class FiscalEmissionPreflightService
             return null;
         }
 
+        $diagnosticErrors = [];
         try {
             app(InvoiceServiceCompatibilityService::class)->ensureForDocument($document);
             if (NfeRtcDocumentService::applies($document)) {
@@ -80,16 +86,19 @@ class FiscalEmissionPreflightService
                 app(NfseRtcDocumentService::class)->ensureReady($document);
             }
         } catch (ValidationException $exception) {
-            $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
+            if ($prepareEffects) {
+                $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
-            return null;
+                return null;
+            }
+            $diagnosticErrors = $exception->errors();
         }
 
         $companyId = (int) $document->company_id;
         $environment = $this->resolveEnvironment($document);
         $series = trim($scenario->resolveSeries($document));
         $operationNature = $scenario->resolveOperationNature($document);
-        $errors = [];
+        $errors = $diagnosticErrors;
 
         if ($companyId < 1) {
             $errors['company_id'][] = 'Empresa emitente não definida.';
@@ -108,10 +117,12 @@ class FiscalEmissionPreflightService
         }
 
         $scenario->validate($document, $errors);
-        try {
-            app(SaleNfeStockService::class)->prepare($document);
-        } catch (\Throwable $exception) {
-            $errors['stock'][] = $exception instanceof ValidationException ? implode(' ', $exception->validator->errors()->all()) : $exception->getMessage();
+        if ($prepareEffects) {
+            try {
+                app(SaleNfeStockService::class)->prepare($document);
+            } catch (\Throwable $exception) {
+                $errors['stock'][] = $exception instanceof ValidationException ? implode(' ', $exception->validator->errors()->all()) : $exception->getMessage();
+            }
         }
 
         if ($errors !== []) {
@@ -138,7 +149,7 @@ class FiscalEmissionPreflightService
             scenarioCode: $scenario->code(),
             channelCode: $scenario->channelCode($document),
             payloadBuilderKey: $payloadBuilderKey,
-            candidateNumber: $scenario->resolveCandidateNumber($document, $series),
+            candidateNumber: $prepareEffects ? $scenario->resolveCandidateNumber($document, $series) : null,
             scenarioContext: $scenario->resolveContext($document),
         );
 

@@ -232,8 +232,8 @@ class FiscalDocuments extends Page implements HasTable
             $ability = match ($action->getName()) {
                 'emitir', 'emitir_nfse' => 'issue',
                 'cancelar_nfe', 'cancelar_nfse' => 'cancel',
-                'corrigir_nfe', 'consultar', 'consultar_nfse', 'tratar_pendencia_fiscal', 'reprocessar_estoque' => 'update',
-                'preview', 'preview_nfse', 'danfe', 'pdf_nfse', 'download_xml', 'baixar_carta_correcao_nfe' => 'view',
+                'corrigir_nfe', 'consultar', 'consultar_nfse', 'tratar_pendencia_fiscal', 'reprocessar_estoque', 'recalcular_tributos_rtc' => 'update',
+                'preview', 'preview_nfse', 'danfe', 'pdf_nfse', 'download_xml', 'baixar_carta_correcao_nfe', 'prontidao_fiscal' => 'view',
                 default => null,
             };
             $action->authorize(fn (FiscalDocument $record) => $ability !== null && $this->canOperate($record, $ability)

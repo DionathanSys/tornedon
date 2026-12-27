@@ -37,6 +37,8 @@ final class FiscalDocumentRecordActions
     public static function make(bool $includeEditAction = false, bool $includeManagementActions = false): array
     {
         $actions = [
+            FiscalWorkspaceActions::readiness(),
+            FiscalWorkspaceActions::recalculate(),
             Action::make('emitir')
                 ->label('Emitir NF-e')
                 ->icon(Heroicon::PaperAirplane)
@@ -443,7 +445,7 @@ final class FiscalDocumentRecordActions
             $ability = match ($action->getName()) {
                 'emitir', 'emitir_nfse' => 'issue',
                 'cancelar_nfe', 'cancelar_nfse' => 'cancel',
-                'consultar', 'consultar_nfse', 'corrigir_nfe', 'reconciliar_rps_nfse', 'tratar_pendencia_fiscal', 'reprocessar_estoque', 'configurePurchaseReturnSettlement', 'edit' => 'update',
+                'consultar', 'consultar_nfse', 'corrigir_nfe', 'reconciliar_rps_nfse', 'tratar_pendencia_fiscal', 'reprocessar_estoque', 'configurePurchaseReturnSettlement', 'recalcular_tributos_rtc', 'edit' => 'update',
                 'delete' => 'delete',
                 default => 'view',
             };

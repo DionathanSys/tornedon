@@ -11,6 +11,7 @@ use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\GenerateFis
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\PreviewInvoicePdfAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ReverseInvoiceBillingAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\SendInvoiceEmailAction;
+use App\Filament\Support\Actions\FiscalWorkspaceActions;
 use Filament\Resources\Pages\ViewRecord;
 use Livewire\Attributes\On;
 
@@ -30,7 +31,8 @@ class ViewInvoice extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [$this->secureBpoAction(PreviewInvoicePdfAction::make()->modalSubmitAction(false), 'invoices.view'),
+        return [$this->secureBpoAction(FiscalWorkspaceActions::invoice(), 'invoices.view'),
+            $this->secureBpoAction(PreviewInvoicePdfAction::make()->modalSubmitAction(false), 'invoices.view'),
             ReverseInvoiceBillingAction::make(),
             $this->secureBpoAction(DownloadInvoicePdfAction::make(), 'invoices.view'),
             $this->secureBpoAction(SendInvoiceEmailAction::make(), 'invoices.update'),

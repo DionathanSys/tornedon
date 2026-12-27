@@ -19,6 +19,7 @@ use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ViewLinkedF
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ViewLinkedProductionOrdersAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ViewLinkedRequisitionsAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ViewLinkedServiceOrdersAction;
+use App\Filament\Support\Actions\FiscalWorkspaceActions;
 use App\Notification\NotifyService as notify;
 use App\Services\Invoice\InvoiceService;
 use Filament\Actions\Action;
@@ -86,6 +87,7 @@ class EditInvoice extends EditRecord
                     ->icon(Heroicon::Bookmark),
             ])->buttonGroup(),
             ActionGroup::make([
+                FiscalWorkspaceActions::invoice(),
                 InvoiceDiscountAction::make(),
                 ConfirmInvoiceAction::make()
                     ->size(Size::Small),

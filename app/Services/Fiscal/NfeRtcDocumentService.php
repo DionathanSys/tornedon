@@ -209,7 +209,7 @@ final class NfeRtcDocumentService
         return isset($group['grupo_ibs_cbs']) ? bcadd($total, bcadd($group['grupo_ibs_cbs']['valor_total_ibs'], $group['grupo_ibs_cbs']['cbs']['valor'], 2), 2) : $total;
     }
 
-    private function validateCommercialSource(FiscalDocumentItem $item, FiscalResolutionData $data): void
+    public function validateCommercialSource(FiscalDocumentItem $item, FiscalResolutionData $data): void
     {
         if (! $data->document->invoice_id) {
             return;

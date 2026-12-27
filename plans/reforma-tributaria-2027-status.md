@@ -1,6 +1,6 @@
 # Reforma tributária 2027 — continuidade
 
-Ponto de passagem: fase 08 implementada no escopo suportado, com bloqueios de transmissão SN/mista documentados; próxima execução: **fase 09 — prontidão fiscal, memória de cálculo e UX**. Fases 04/05/06: `d0678985`, `d3000424`, `8c8696a2`. Fase 07: **`31a808f4`, enviada para `origin/main`**. Esta atualização acompanha o commit da fase 08. Conferir `git status` e `git log` antes de continuar.
+Ponto de passagem: fase 10 implementada e testada no escopo local de preparação; próxima etapa: **fase 11 — homologação com provedor, XML e contador**. Fases 04/05/06/07/08: `d0678985`, `d3000424`, `8c8696a2`, `31a808f4`, **`d8b417a8`**. A fase 08 foi commitada na execução anterior, sem push. Esta atualização acompanha o commit conjunto das fases 09 e 10, sem push. Os bloqueios contratuais de transmissão continuam descritos abaixo. Conferir `git status` e `git log` antes de continuar.
 
 ## Objetivo e decisões definitivas do usuário
 
@@ -25,13 +25,13 @@ Ponto de passagem: fase 08 implementada no escopo suportado, com bloqueios de tr
 | 06 | Compatibilidade das OS na confirmação | Implementado/testado; revalidação na geração, fila e envio |
 | 07 | Adequação efetiva da NF-e/validações/payload | Conectado/testado: SN, regular avulsa e tratamentos sem cálculo; limites abaixo |
 | 08 | Adequação efetiva da NFS-e/RTC | Regras/cálculo/memória/DPS regular conectados; SN/misto, especiais e municipal aguardam contrato/homologação |
-| 09 | Prontidão fiscal, memória de cálculo e UX | **Próxima fase** |
-| 10 | Preparação/migração das empresas existentes | Pendente |
-| 11 | Homologação com provedor, XML e contador | Pendente |
+| 09 | Prontidão fiscal, memória de cálculo e UX | Diagnóstico somente leitura, memória/simulação e recálculo explícito auditado implementados/testados |
+| 10 | Preparação/migração das empresas existentes | Inventário somente leitura, roteiro de preparação manual e implantação documentados/testados; execução operacional não realizada |
+| 11 | Homologação com provedor, XML e contador | **Próxima etapa; depende de ambiente/provedor/contador** |
 
 Não confundir formulários e serviços de resolução disponíveis com emissão de 2027 homologada.
 
-Estimativa indicativa de desenvolvimento: **cerca de 70%**, considerando as entregas das etapas 00–08 e as pendências contratuais ainda relevantes, especialmente para NFS-e SN. As etapas não têm pesos formais; esse percentual não mede prontidão para produção ou homologação.
+Estimativa indicativa de desenvolvimento: **cerca de 85%**, considerando as entregas locais das etapas 00–10 e as pendências contratuais ainda relevantes, especialmente para NFS-e SN. As etapas não têm pesos formais; esse percentual não mede prontidão para produção ou homologação.
 
 ### Commits anteriores
 
@@ -42,6 +42,7 @@ Estimativa indicativa de desenvolvimento: **cerca de 70%**, considerando as entr
 - Fase 05: `d3000424` — motor interno de determinação/cálculo IBS/CBS.
 - Fase 06: `8c8696a2` — compatibilidade fiscal das OS no faturamento.
 - Fase 07: `31a808f4` — cálculo RTC integrado ao payload e validação NF-e; enviado para `origin/main` nesta execução.
+- Fase 08: `d8b417a8` — regras/cálculo/memória e adaptação NFS-e nacional, com bloqueios contratuais preservados. Commit criado na execução da fase 09, sem push.
 
 ## Fluxo do Tornedon que deve ser preservado
 
@@ -78,6 +79,9 @@ Todos os serviços fiscais abaixo ficam em `app/Services/Fiscal/`.
 | `NfseFiscalComposition` | Compõe valores decimais e referências de todas as OS, descontos combinados e deslocamento uma vez por OS |
 | `NfseRtcDocumentService`, `NfseRtcTaxAdapter` | Memória/coerência NFS-e e adaptação dos campos DPS verificados; não inventam os campos SN ausentes do schema |
 | `NfseRtcResultComparison` | Confere XML autorizado contra expectativas locais; grava diagnóstico em logs, sem importar taxas ou recalcular a nota |
+| `FiscalReadinessService`, `FiscalDraftCalculation` | Diagnóstico e simulação transitórios, por empresa/documento/item e composição da fatura; não persistem cálculo nem geram efeitos de emissão |
+| `FiscalDraftRecalculationService`, `FiscalWorkspaceAccess` | Aplicação explícita e transacional somente em rascunho permitido, com auditoria e rechecagem de permissões/estado |
+| `FiscalCompanyPreparationService` | Inventário por empresa/data dos padrões, cobertura cadastral, revisão de percentuais e quantidade de regras, sem escrita; reutiliza resolução em lotes |
 
 Modelos: `FiscalProfile`, `FiscalRegimePeriod`, `FiscalRevenueCategory`, `FiscalEffectiveRate`, `FiscalRule`, `Product`, `Service`.
 
@@ -230,12 +234,60 @@ php artisan test --filter='NfseRtcTest|InvoiceServiceCompatibilityTest|NfeRtcPay
 
 As fixtures de compatibilidade foram atualizadas para datas/regras NFS-e explícitas e códigos oficiais de atividade. Ausência de classificação no serviço pode agora herdar regra válida; exceção explícita sem regra compatível continua bloqueada. As duas falhas históricas do BPO registradas na fase 06 não foram suprimidas/relaxadas. Não houve transmissão real nem autorização em homologação nesta fase. A etapa seguinte é a **fase 09**, apresentando esses limites/pendências na prontidão e na memória de cálculo, sem liberar SN/misto por chaves ou zeros inventados.
 
+## Fase 09 — entrega de 27/12/2026
+
+- Novas ações compartilhadas **“Prontidão e memória fiscal”** e **“Revisar e recalcular tributos”** nos documentos fiscais, incluindo cabeçalho, listagem e relação da fatura. Reutilizadas nos painéis administrativo e BPO, com mapeamento correto de `view` versus `update`. Faturas possuem ação de prontidão da composição no administrativo/BPO, sem confirmar, gerar notas ou criar financeiro.
+- `FiscalReadinessService` separa **cálculo local**, **payload RTC** e **homologação**. Cálculo disponível não significa payload disponível; payload local válido não significa homologação. Homologação não é presumida pelo diagnóstico. NFS-e SN/mista continua calculável localmente e bloqueada na emissão por contrato. Contratos pendentes e cadastros locais incompletos são apresentados separadamente, com campo/item/OS e orientação de onde corrigir.
+- `FiscalEmissionPreflightService::validateForInspection` reutiliza os controles locais existentes, mas **não prepara estoque nem consulta candidato à numeração**. Na inspeção, agrega erros cadastrais mesmo quando a coerência/contrato já estiver pendente. Os caminhos de fila/envio mantêm o comportamento de efeitos e o bloqueio antecipado anteriores. Não há consulta ao provedor, importação de taxas, reserva de RPS/NF-e, emissão ou alteração do banco pelo diagnóstico.
+- `FiscalDraftCalculation` simula o cálculo por meio do `FiscalDecisionService` existente e das entradas tributárias originais, em clones dos itens. Não salva modelos. Permite mostrar memória registrada versus proposta, ausente/coerente/desatualizada, sem transformar impostos já gerados em entradas duplicadas. Não cria motor ou fonte de percentuais paralelos.
+- A memória mostra regime, CST/cClassTrib, perfil/vigência/regra/enquadramento, origem das decisões, referência de requisição/OS, bases/exclusões, percentuais, valores, composição/deslocamento e arredondamento. Dados decimais registrados são exibidos sem aritmética float; zero, inaplicável e não informado ficam distintos. Snapshot técnico completo e conferência do XML NFS-e estão disponíveis em detalhes, com texto escapado para impedir execução de HTML do cadastro.
+- Documentos autorizados/finalizados, em fila/processamento, com chave/consumo de sequência/solicitação de emissão, importação, histórico operacional ou efeitos já processados não podem ser recalculados. A consulta desses estados mostra somente memória registrada, **sem resolver parâmetros atuais** e sem afirmar que a nota está pronta para nova emissão. Dados legados sem memória RTC não são reconstruídos por suposição.
+- O recálculo é uma ação explícita após a revisão/simulação. Ao aplicar, revalida permissões e estado no servidor, bloqueia fatura/documento/itens, calcula todos os itens antes de persistir e falha atomicamente se uma linha for inválida. Não altera quantidade, preços, descontos, frete/despesas, origens, financeiro, estoque ou numeração. NF-e faturada mantém validação contra a requisição e o rateio originais. Configuração inválida não gera fallback silencioso.
+- Auditoria **`fiscal_document.rtc_recalculated`** identifica empresa/ator e impostos anteriores/propostos. Recalcular não envia a nota nem desbloqueia contratos pendentes. A notificação remete às pendências remanescentes quando houver cálculo local válido, mas payload indisponível.
+- `FiscalWorkspaceAccess` exige vínculo ativo, usuário/empresa ativos e permissões/escopos existentes. Recálculo exige visualização e atualização, verificadas novamente após o bloqueio. Não há bypass por administrador global, `company_id` fornecido pelo cliente ou vínculo revogado. A leitura de notas geradas na prontidão da fatura respeita também o escopo de `fiscal_documents.view`.
+- Nenhuma migration nova ou alteração de banco operacional nesta fase. A UI continua usando os dados/memórias já existentes; cadastros e percentuais continuam manuais. Preparação em lote das empresas e homologação continuam nas fases 10/11, sem liberar contratos, apurar Simples ou recalcular notas autorizadas.
+
+### Validação da fase 09
+
+- Duas baterias concluídas: **113 testes / 727 asserções** de domínio, NF-e/NFS-e, preflight e compatibilidade; **37 testes / 347 asserções** de UI administrativo/BPO, ações de fatura e desempenho de listagem. **150 testes aprovados** nessas baterias.
+- Após refinamento para agregar erro cadastral junto ao bloqueio de contrato, rodada final focada: **19 testes de `FiscalWorkspaceTest`, 103 asserções, todos aprovados**. Abrange inspeção sem efeitos, simulação versus aplicação explícita, atualização de taxa sem repricing, preservação de referências, auditoria, rollback de todas as linhas, sete estados não editáveis, usuário somente leitura, revogação/desativação, empresa errada, ações Livewire, escape de HTML, endereço pendente e NFS-e SN recalculada sem desbloquear transmissão.
+
+```sh
+php artisan test --filter='FiscalWorkspaceTest|NfseRtcTest|NfeRtcPayloadTest|FiscalEmissionPreflightServiceTest|PersistFiscalSnapshotActionTest|InvoiceServiceCompatibilityTest' --compact
+php artisan test --filter='InvoiceFiscalActionsTest|FiscalDocumentsWorkspaceTest|AdminFiscalDocumentListingTest' --compact
+php artisan test tests/Feature/Services/Fiscal/FiscalWorkspaceTest.php --compact
+```
+
+`vendor/bin/pint --dirty` e `git diff --check` aprovados. As regressões de consultas constantes por linha/ação nos painéis passaram. As duas falhas históricas de `QuickSalesTest` registradas na fase 06 não foram alteradas/suprimidas; esta etapa executou os testes específicos dos espaços fiscais e ações de fatura, não toda a suíte de vendas rápidas. Não houve transmissão real ou autorização em homologação.
+
+## Fase 10 — entrega de 27/12/2026
+
+- Nova página administrativa **Configurações → Preparação fiscal 2027**, descoberta pelo painel e protegida por `settings.manage`, usuário/empresa ativos e vínculo ativo. O serviço relê ator e empresa e revalida o acesso; a página também restringe entrada/navegação para usuários legados sem essa permissão.
+- Consulta explícita por data a partir de 01/01/2027. A sugestão inicial não grava vigências, datas de emissão, prestação ou competência. Relatório mostra perfil, ausência/sobreposição de regimes, padrões por atividade, enquadramentos resolvidos por padrão/exceção, pendências agregadas e categorias que precisam de revisão de percentuais por vigência. Percentual zero continua presente; ausência/vencimento não vira zero. A revisão considera que regras sem cálculo podem dispensar percentuais.
+- Inventário de produtos ativos faturáveis e serviços ativos da empresa, sem cadastros excluídos. Usa `FiscalRevenueCategoryResolver` e `FiscalResolutionData`, em lotes de até 500, sem consultas de configuração por item. Não expõe nomes/IDs individuais do catálogo; mostra contagens e categorias tributárias do espaço de configurações.
+- Contagem separada das regras RTC NF-e/NFS-e por perfil/data/regime quando disponível, explicitamente sem afirmar que cada operação está coberta. Origens de OP, clientes, municípios, compatibilidade das OS, seleção/conflitos de regras, políticas e datas da operação continuam no diagnóstico específico da fase 09.
+- Roteiro na própria página liga os formulários existentes de perfil/enquadramentos e orienta padrões, exceções/atribuição em lote, regras por modelo e revisão de rascunhos. Reutiliza os fluxos manuais e auditados existentes; não há motor paralelo, conversão de regras legadas, backfill de percentuais/vigências nem regravação em massa do catálogo.
+- Procedimento de preparação/implantação em **`plans/reforma-tributaria-2027-fase-10.md`**. Migrations permanecem no processo operacional explícito da instalação; nenhuma foi executada na base operacional. Nesta fase não há migration nova, transmissão real ou mudança em documentos, preços, estoque, financeiro ou histórico autorizado.
+- O inventário não produz estado global de empresa pronta/homologada. Contratos SN/misto/especiais seguem bloqueados; preparação local não substitui a fase 11.
+
+### Validação da fase 10
+
+**59 testes aprovados, 265 asserções**, incluindo **11 novos testes / 41 asserções** de preparação, além das regressões de prontidão/recálculo, padrões/exceções/lote, enquadramentos/percentuais e histórico de regimes.
+
+Os novos testes conferem ausência de qualquer escrita SQL no diagnóstico, ausência de documentos/histórico inventados, padrões alcançando cadastros antigos sem cópia, zero/vencimento, exceção inativa sem fallback, isolamento por empresa, permissão de configurações, vínculo revogado, data anterior à transição, página descoberta pelo painel, ação explícita e escape de HTML, serviços separados de produtos, 501 produtos cruzando o limite do lote e quantidade constante de consultas para 1 versus 25 produtos.
+
+```sh
+php artisan test --filter='FiscalCompanyPreparationTest|FiscalWorkspaceTest|FiscalRevenueAssignmentTest|FiscalRevenueSettingsTest|FiscalRegimePeriodTest' --compact
+```
+
+Pint aprovado nos três arquivos PHP novos; `git diff --check` aprovado. O roteiro operacional e a preparação de empresas reais ainda precisam ser executados no ambiente da instalação pelo responsável. Nenhuma homologação fiscal foi realizada.
+
 ## Pendências e riscos para não perder no próximo chat
 
 - Ler `plans/reforma-tributaria-2027-fase-00.md`: matriz dos contratos, fontes, exemplos e pendências fiscais/provedor. Detalhes da fase 04: `plans/reforma-tributaria-2027-fase-04.md`.
 - A NF-e da IntegraNotas tem `imposto.ibs_cbs.simples_nacional` com IBS **total**, CBS e valores, diferente de `grupo_ibs_cbs` regular. Adaptado na fase 07 para os tratamentos documentados, ainda sem autorização em homologação; confrontar NT/XSD/XML e os limites de misto/regular faturado antes da liberação operacional.
 - NT 009 da NFS-e distingue base regular `vBC` e `vReceitaBrutaSN`, e prevê `regApIBSCBSSN`, `cAtvSN` e `gTribSN`. O schema nacional v2 consultado não mapeia explicitamente todos esses campos. Não inventar chaves. Confirmar responsabilidades de cálculo com IntegraNotas e contador. Regime do ISS (`regApTribSN`) não substitui regime IBS/CBS.
-- `FiscalDecisionDTO` mantém floats/base comum somente no caminho legado; RTC fica em `metadata.rtc` e não pode ser recalculada por esse caminho. NF-e utiliza o adaptador/totalização decimal da fase 07; a transição NFS-e continua pendente da fase 08.
+- `FiscalDecisionDTO` mantém floats/base comum somente no caminho legado; memórias RTC não podem ser recalculadas por esse caminho. NF-e utiliza os adaptadores/bases da fase 07; NFS-e usa o cálculo/memória da fase 08, com transmissão SN/mista ainda pendente de contrato.
 - Corrigidos nas fases 05/06: preservação de composição, atomicidade e guarda das OS. Fase 08 mantém essas guardas e inclui deslocamento uma vez por OS na composição RTC, com política manual; verificar XML real em homologação.
 - NF-e e NFS-e RTC preservam datas declaradas. A NFS-e usa prestação/competência explícitas; casos históricos, antecipação, exterior e outros fatos especiais exigem tratamento próprio antes de liberar.
 - Grupos monofásicos, transferência e ajustes especiais não estão implementados. Catálogo não equivale a suporte de cálculo de todos os grupos.
@@ -258,4 +310,4 @@ Durante a fase 07, outros commits avançaram o HEAD até `eb8e67a1` (UI de colun
 
 Na fase 08, o commit alheio `cbb877ed` (grade do gerenciador de colunas) avançou o HEAD após o push de `31a808f4`; foi preservado. Não confundir o commit fiscal enviado com essas alterações concorrentes de interface.
 
-O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é histórico. Para continuar, seguir a **fase 09 — prontidão fiscal, memória de cálculo e UX**, reutilizando os serviços e memórias existentes. Mostrar pendências por cadastro/OS/item e separar claramente cálculo local, payload disponível e emissão homologada. Oferecer revisão/recálculo explícito somente em rascunhos, sem mudar preços, financeiro ou documentos autorizados. Não liberar contratos pendentes de SN/misto/especiais nem apurar Simples. Ao concluir, atualizar este status com entregas/testes/limites reais.
+O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é histórico. Para continuar, seguir a **fase 11 — homologação com provedor, XML e contador**, a partir da matriz/contratos da fase 00 e limites das fases 07/08. Confirmar ambiente/empresa de homologação e parâmetros manuais do contador antes de transmitir; confrontar payload e XML efetivos, especialmente os campos SN/mistos ainda sem contrato verificado. Não marcar testes simulados como autorização/homologação, nem substituir campos ausentes por zeros ou chaves inventadas. O roteiro operacional da fase 10 ainda não foi aplicado a empresas reais. Preservar histórico, preços, financeiro e isolamento por empresa. Atualizar este status com evidências reais.
