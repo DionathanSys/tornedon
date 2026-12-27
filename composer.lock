@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e8d6b55afbc0a9fb95f1ca2663f6f714",
+    "content-hash": "62ecf0dde9010037a159bc373964d78d",
     "packages": [
         {
             "name": "archtechx/helpers",
@@ -13793,7 +13793,8 @@
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
-        "php": "^8.2"
+        "php": "^8.2",
+        "ext-bcmath": "*"
     },
     "platform-dev": [],
     "plugin-api-version": "2.6.0"

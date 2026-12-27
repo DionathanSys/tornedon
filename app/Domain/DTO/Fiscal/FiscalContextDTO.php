@@ -37,11 +37,14 @@ class FiscalContextDTO
         public readonly ?string $serviceCode = null, // código LC 116/2003
         public readonly ?string $issExigibility = null,
         public readonly ?float $serviceTaxRate = null, // aliquota ISS do cadastro do serviço
+        public readonly ?string $ibsCbsClassification = null,
     ) {}
 
     public static function fromFiscalDocumentItem(
         FiscalDocument $document,
         FiscalDocumentItem $item,
+        ?bool $manufacturing = null,
+        ?string $classification = null,
     ): self {
         $company = $document->company;
         $customer = $document->customer;
@@ -62,8 +65,8 @@ class FiscalContextDTO
             : (string) ($document->document_type ?? 'nfe');
 
         // Verifica se o produto é de fabricação customizada e tem ST
-        $product = $item->product_id ? Product::find($item->product_id) : null;
-        $isCustomManufacturing = (bool) ($product?->is_custom_manufacturing ?? false);
+        $product = $item->relationLoaded('product') ? $item->product : ($item->product_id ? Product::where('company_id', $document->company_id)->find($item->product_id) : null);
+        $isCustomManufacturing = $manufacturing ?? (bool) ($product?->is_custom_manufacturing ?? false);
         $productHasSt = $product ? (bool) ($product->has_st ?? false) : null;
 
         return new self(
@@ -83,6 +86,7 @@ class FiscalContextDTO
             issuedAt: $document->issued_at ?? now(),
             isCustomManufacturing: $isCustomManufacturing,
             productHasSt: $productHasSt,
+            ibsCbsClassification: $classification ?? $product?->ibs_cbs_classification_code,
         );
     }
 
@@ -98,7 +102,7 @@ class FiscalContextDTO
         $companyAddress = $company->address ?? [];
         $customerAddress = $customer?->address?->first();
 
-        $service = $item->service_id ? Service::find($item->service_id) : null;
+        $service = $item->relationLoaded('service') ? $item->service : ($item->service_id ? Service::where('company_id', $document->company_id)->find($item->service_id) : null);
 
         return new self(
             companyId: $document->company_id,
@@ -120,7 +124,7 @@ class FiscalContextDTO
             serviceId: $item->service_id,
             serviceCode: $service?->service_code,
             issExigibility: $service?->iss_exigibility?->value ?? $item->iss_exigibility,
-            serviceTaxRate: $service?->tax_rate ? (float) $service->tax_rate : null,
+            serviceTaxRate: $service?->tax_rate !== null ? (float) $service->tax_rate : null,
         );
     }
 
@@ -178,6 +182,7 @@ class FiscalContextDTO
             'service_code' => $this->serviceCode,
             'iss_exigibility' => $this->issExigibility,
             'service_tax_rate' => $this->serviceTaxRate,
+            'ibs_cbs_classification' => $this->ibsCbsClassification,
         ];
     }
 }

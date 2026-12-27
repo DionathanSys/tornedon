@@ -30,6 +30,7 @@ class FiscalRule extends Model
         'cst_ipi',
         'cst_ibs_cbs',
         'ibs_cbs_source',
+        'rtc_base_policy',
         'classificacao_tributaria_ibs_cbs',
         'indicador_doacao_ibs_cbs',
         'aliquota_icms',
@@ -49,6 +50,7 @@ class FiscalRule extends Model
     ];
 
     protected $casts = [
+        'rtc_base_policy' => 'array',
         'is_interestadual' => 'boolean',
         'is_custom_manufacturing' => 'boolean',
         'has_st' => 'boolean',

@@ -230,7 +230,7 @@ class FiscalRuleForm
                     ]),
 
                 Section::make('IBS/CBS')
-                    ->description('As regras da reforma ficam disponíveis para conferência. A emissão atual utiliza somente as regras legadas.')
+                    ->description('Determinação e memória de cálculo de 2027. A transmissão RTC depende da adequação e homologação dos contratos de emissão.')
                     ->columnSpanFull()
                     ->columns(['md' => 2, 'lg' => 12])
                     ->schema([
@@ -286,6 +286,24 @@ class FiscalRuleForm
                             ->required()->live()->columnSpanFull()
                             ->options(fn (Get $get) => app(IbsCbsCatalog::class)->sources($get('classificacao_tributaria_ibs_cbs'), $get('operation_nature'), $get('tax_regime')))
                             ->helperText('Devoluções utilizam a origem. Grupos especiais sem tratamento implementado não ficam disponíveis.'),
+                        Textarea::make('rtc_base_policy.basis')
+                            ->label('Fundamento das bases (contador)')
+                            ->visible(fn (Get $get) => $get('rtc'))
+                            ->helperText('Confirme os componentes e exclusões. A base parte do total menos descontos já rateados, mais frete, seguro e despesas do item. Não altera o preço comercial.')
+                            ->maxLength(2000)->columnSpanFull(),
+                        Select::make('rtc_base_policy.sn')
+                            ->label('Tributos a excluir da receita/base SN')
+                            ->visible(fn (Get $get) => $get('rtc'))
+                            ->multiple()->default([])
+                            ->options(['icms' => 'ICMS', 'iss' => 'ISS', 'pis' => 'PIS', 'cofins' => 'COFINS', 'ipi' => 'IPI'])
+                            ->helperText('Vazio confirma nenhuma exclusão, mediante o fundamento registrado. Os valores excluídos precisam estar informados no item.')
+                            ->columnSpan(['md' => 1, 'lg' => 6]),
+                        Select::make('rtc_base_policy.regular')
+                            ->label('Tributos a excluir da base regular')
+                            ->visible(fn (Get $get) => $get('rtc'))
+                            ->multiple()->default([])
+                            ->options(['icms' => 'ICMS', 'iss' => 'ISS', 'pis' => 'PIS', 'cofins' => 'COFINS', 'ipi' => 'IPI'])
+                            ->columnSpan(['md' => 1, 'lg' => 6]),
                         TextInput::make('aliquota_ibs_estadual')
                             ->visible(fn (Get $get) => self::usesFixedRates($get))->required(fn (Get $get) => $get('rtc'))
                             ->label('Alíquota IBS Estadual (%)')

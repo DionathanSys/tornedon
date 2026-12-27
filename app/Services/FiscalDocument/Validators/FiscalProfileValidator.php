@@ -2,8 +2,11 @@
 
 namespace App\Services\FiscalDocument\Validators;
 
-use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalProfile;
+use App\Models\FiscalRule;
+use App\Services\Fiscal\FiscalRegimeResolver;
+use Carbon\Carbon;
+use DateTimeInterface;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -33,13 +36,30 @@ class FiscalProfileValidator
      *
      * @throws ValidationException
      */
-    public static function validateOperationNatureConfigured(int $companyId, string $operationNature): void
+    public static function validateOperationNatureConfigured(int $companyId, string $operationNature, DateTimeInterface|string|null $issuedAt = null): void
     {
         $profile = FiscalProfile::where('company_id', $companyId)
             ->where('is_active', true)
             ->first();
 
         if (! $profile) {
+            return;
+        }
+
+        $date = $issuedAt !== null ? Carbon::parse($issuedAt) : null;
+        if ($date?->toDateString() >= '2027-01-01') {
+            $period = app(FiscalRegimeResolver::class)->resolve($profile->company, $date);
+            $configured = $period && $period->fiscal_profile_id === $profile->id
+                && FiscalRule::where('company_id', $companyId)->where('fiscal_profile_id', $profile->id)
+                    ->where('is_active', true)->whereNotNull('ibs_cbs_source')
+                    ->where('tax_regime', $period->tax_regime->value)->where('operation_nature', $operationNature)
+                    ->where('valid_from', '<=', $date->toDateString())
+                    ->where(fn ($query) => $query->whereNull('valid_until')->orWhere('valid_until', '>=', $date->toDateString()))->exists();
+            if (! $configured) {
+                throw ValidationException::withMessages(['operation_nature' => 'Configure o regime e uma regra RTC vigente para a natureza da operação na data do documento.']);
+            }
+
+            // Item-level criteria and conflicts are resolved by FiscalDecisionService after item creation.
             return;
         }
 
@@ -144,28 +164,28 @@ class FiscalProfileValidator
 
         // CFOPs de ST geralmente são 54xx, 64xx
         $cfopStPrefixes = ['54', '64'];
-        
+
         // CSTs e CSOSNs de ST (clássicos)
-        $cstSt = ['10', '30', '60', '70']; 
+        $cstSt = ['10', '30', '60', '70'];
         $csosnSt = ['201', '202', '203', '500'];
 
         foreach ($items as $index => $item) {
             $cfop = $item['cfop_code'] ?? null;
             $icmsSt = $item['tax_data']['imposto']['icms']['situacao_tributaria'] ?? null;
-            
-            if (!$cfop || !$icmsSt) {
+
+            if (! $cfop || ! $icmsSt) {
                 continue;
             }
 
-            $isCfopSt = in_array(substr((string)$cfop, 0, 2), $cfopStPrefixes);
-            $isCstSt = in_array((string)$icmsSt, $cstSt) || in_array((string)$icmsSt, $csosnSt);
+            $isCfopSt = in_array(substr((string) $cfop, 0, 2), $cfopStPrefixes);
+            $isCstSt = in_array((string) $icmsSt, $cstSt) || in_array((string) $icmsSt, $csosnSt);
 
-            if ($isCfopSt && !$isCstSt) {
+            if ($isCfopSt && ! $isCstSt) {
                 $errors["items.{$index}.tax_data.imposto.icms.situacao_tributaria"] =
                     "Item #{$index}: O CFOP '{$cfop}' indica Substituição Tributária, mas o CST/CSOSN '{$icmsSt}' não é de ST.";
             }
 
-            if (!$isCfopSt && $isCstSt) {
+            if (! $isCfopSt && $isCstSt) {
                 $errors["items.{$index}.cfop_code"] =
                     "Item #{$index}: O CST/CSOSN '{$icmsSt}' indica Substituição Tributária, mas o CFOP '{$cfop}' não é de ST.";
             }

@@ -137,6 +137,11 @@ class BuildNfePayloadAction
             foreach ($fiscalDocument->items as $index => $item) {
                 $taxData = is_array($item->tax_data) ? $item->tax_data : [];
                 $fiscalSnapshot = is_array($item->fiscal_snapshot) ? $item->fiscal_snapshot : [];
+                if (isset($fiscalSnapshot['metadata']['rtc']) && ! $fiscalDocument->authorized_at) {
+                    $this->setError('Memória RTC calculada. A emissão exige a adequação contratual da NF-e (fase 07).');
+
+                    return null;
+                }
                 $taxableBase = FiscalItemAmounts::taxableBase($item->total_price, $item->discount_amount);
 
                 if (($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {

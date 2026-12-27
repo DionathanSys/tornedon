@@ -60,6 +60,9 @@ class FiscalDecisionDTO
      */
     public function toTaxData(float $baseCalculo): array
     {
+        if (isset($this->metadata['rtc'])) {
+            throw new \LogicException('Memória RTC deve ser adaptada ao contrato NF-e verificado; não recalcular pela base comum legada.');
+        }
         $imposto = [];
 
         // ICMS

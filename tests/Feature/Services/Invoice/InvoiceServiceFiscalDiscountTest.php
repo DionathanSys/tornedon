@@ -29,10 +29,15 @@ use App\Models\CompanyPreference;
 use App\Models\Equipment;
 use App\Models\FinancialAccount;
 use App\Models\FinancialCategory;
+use App\Models\FiscalEffectiveRate;
 use App\Models\FiscalProfile;
+use App\Models\FiscalRegimePeriod;
+use App\Models\FiscalRevenueCategory;
+use App\Models\FiscalRule;
 use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\Product;
+use App\Models\ProductionOrder;
 use App\Models\ProductTax;
 use App\Models\Requisition;
 use App\Models\RequisitionItem;
@@ -1091,7 +1096,79 @@ class InvoiceServiceFiscalDiscountTest extends TestCase
         $this->assertSame($maintenance->id, $item->service_id);
         $this->assertEquals(300, $item->total_price);
         $this->assertEquals(30, $item->discount_amount);
+        $this->assertCount(2, $item->fiscal_snapshot['service_order_ids']);
+        $this->assertCount(2, $item->fiscal_snapshot['service_orders']);
         $this->assertEquals(540, $invoice->fresh()->total_amount);
+    }
+
+    public static function rtcConfiguration(): array
+    {
+        return ['configured' => [true], 'missing regime' => [false]];
+    }
+
+    #[DataProvider('rtcConfiguration')]
+    public function test_rtc_invoice_preserves_requisition_and_production_origins_and_rolls_back_pending_configuration(bool $configured): void
+    {
+        $user = User::factory()->create();
+        [$company, $customer, $invoice] = $this->createInvoiceContext($user);
+        $profile = $company->fiscalProfile;
+        $profile->update(['tax_regime' => TaxRegime::SIMPLES_NACIONAL]);
+        $category = FiscalRevenueCategory::create(['company_id' => $company->id, 'code' => 'P', 'name' => 'Produtos',
+            'item_type' => 'product', 'activity_type' => 'Produtos', 'is_active' => true]);
+        $profile->update(['default_resale_category_id' => $category->id, 'default_manufacturing_category_id' => $category->id]);
+        if ($configured) {
+            $period = FiscalRegimePeriod::create(['company_id' => $company->id, 'fiscal_profile_id' => $profile->id,
+                'tax_regime' => TaxRegime::SIMPLES_NACIONAL, 'ibs_cbs_regime' => 'simples_das', 'valid_from' => '2027-01-01']);
+            FiscalEffectiveRate::create(['company_id' => $company->id, 'fiscal_revenue_category_id' => $category->id,
+                'fiscal_regime_period_id' => $period->id, 'valid_from' => '2027-01-01', 'ibs_rate' => '0.1000', 'cbs_rate' => '1.0000']);
+        }
+        $rule = FiscalRule::create(['company_id' => $company->id, 'fiscal_profile_id' => $profile->id,
+            'operation_nature' => OperationNature::VENDA_DENTRO_ESTADO, 'tax_regime' => TaxRegime::SIMPLES_NACIONAL,
+            'cfop' => '5102', 'cst_ibs_cbs' => '000', 'classificacao_tributaria_ibs_cbs' => '000001',
+            'ibs_cbs_source' => 'category', 'valid_from' => '2027-01-01', 'is_active' => true,
+            'rtc_base_policy' => ['basis' => 'Exemplo fictício conferido para teste', 'sn' => []]]);
+        $rule->replicate()->fill(['is_custom_manufacturing' => true, 'cfop' => '5101'])->save();
+        $product = Product::create(['company_id' => $company->id, 'created_by' => $user->id,
+            'product_code' => 'RTC', 'name' => 'Produto RTC', 'unit' => 'UN', 'origin_sale_price' => 'free', 'sale_price_value' => 100]);
+        ProductTax::create(['product_id' => $product->id, 'created_by' => $user->id, 'product_origin' => '0', 'ncm_code' => '84821010']);
+        $production = ProductionOrder::create(['company_id' => $company->id, 'created_by' => $user->id,
+            'customer_id' => $customer->id, 'status' => 'queued', 'destination_type' => 'direct_delivery']);
+        $origins = [];
+        foreach ([1, 2] as $number) {
+            $req = Requisition::create(['company_id' => $company->id, 'created_by' => $user->id, 'customer_id' => $customer->id,
+                'invoice_id' => $invoice->id, 'number' => 'RTC-'.$number, 'sale_date' => today(), 'status' => 'closed',
+                'stock_consumed' => false, 'production_order_id' => $number === 2 ? $production->id : null]);
+            $origins[] = RequisitionItem::create(['requisition_id' => $req->id, 'product_id' => $product->id, 'quantity' => $number,
+                'unit_price' => 100, 'discount_amount' => 5 * $number, 'unit_of_measure' => 'UN', 'created_by' => $user->id])->id;
+        }
+        $this->applyClosingDiscount($invoice, $user, 30);
+        $before = $invoice->fresh()->getRawOriginal();
+        $service = app(InvoiceService::class);
+        $document = $service->createFiscalDocument($invoice->fresh(), [
+            'document_type' => 'nfe', 'operation_nature' => OperationNature::VENDA_DENTRO_ESTADO->value,
+            'operation_type' => '1', 'issue_purpose' => '1', 'is_final_consumer' => true,
+            'buyer_presence_indicator' => BuyerPresenceIndicator::OUTROS->value,
+            'freight_data' => ['modalidade_frete' => '9'], 'issued_at' => '2027-01-10', 'movement_at' => '2027-01-10',
+        ], $user->id, false);
+        if (! $configured) {
+            $this->assertNull($document);
+            $this->assertTrue($service->hasError());
+            $this->assertSame(0, $invoice->fiscalDocuments()->count());
+            $this->assertSame($before, $invoice->fresh()->getRawOriginal());
+            $this->assertSame(0, $invoice->accountReceivables()->count());
+
+            return;
+        }
+        $this->assertNotNull($document, (string) $service->getMessage());
+        $items = $document->items()->orderBy('item_number')->get();
+        $this->assertCount(2, $items);
+        $this->assertSame($origins, $items->pluck('requisition_item_id')->all());
+        $this->assertSame(['5102', '5101'], $items->pluck('cfop_code')->all());
+        $this->assertSame(['resale', 'manufacturing'], $items->map(fn ($item) => $item->fiscal_snapshot['metadata']['rtc']['activity'])->all());
+        $this->assertSame(['85.00', '170.00'], $items->map(fn ($item) => $item->fiscal_snapshot['metadata']['rtc']['taxes']['cbs']['base'])->all());
+        $this->assertSame(300.0, (float) $items->sum('total_price'));
+        $this->assertSame(45.0, (float) $items->sum('discount_amount'));
+        $this->assertSame(255.0, (float) $invoice->fresh()->total_amount);
     }
 
     private function createInvoiceContext(User $user): array

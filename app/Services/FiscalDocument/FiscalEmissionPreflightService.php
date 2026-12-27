@@ -185,7 +185,7 @@ class FiscalEmissionPreflightService
             FiscalProfileValidator::validateProfileExists((int) $document->company_id);
 
             if (is_string($operationNature) && trim($operationNature) !== '') {
-                FiscalProfileValidator::validateOperationNatureConfigured((int) $document->company_id, $operationNature);
+                FiscalProfileValidator::validateOperationNatureConfigured((int) $document->company_id, $operationNature, $document->issued_at);
             }
         } catch (ValidationException $e) {
             $errors = array_merge_recursive($errors, $e->errors());

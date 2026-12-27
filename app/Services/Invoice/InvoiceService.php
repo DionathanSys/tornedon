@@ -532,6 +532,9 @@ class InvoiceService
                 $decisions = $resolveAction->execute($fiscalDocument, $items);
 
                 if ($resolveAction->hasError()) {
+                    if ($fiscalDocument->issued_at?->toDateString() >= '2027-01-01') {
+                        throw ValidationException::withMessages($resolveAction->getErrors() ?: ['fiscal' => $resolveAction->getMessage()]);
+                    }
                     Log::error('InvoiceService: Falha ao resolver contexto fiscal', [
                         'metodo' => __METHOD__.'@'.__LINE__,
                         'invoice_id' => $invoice->id,
@@ -557,6 +560,9 @@ class InvoiceService
                     $snapshotPersisted = $snapshotAction->execute($fiscalDocument, $decisions);
 
                     if (! $snapshotPersisted || $snapshotAction->hasError()) {
+                        if ($fiscalDocument->issued_at?->toDateString() >= '2027-01-01') {
+                            throw ValidationException::withMessages(['fiscal' => $snapshotAction->getMessage()]);
+                        }
                         Log::error('InvoiceService: Falha ao persistir snapshot fiscal nos itens', [
                             'metodo' => __METHOD__.'@'.__LINE__,
                             'invoice_id' => $invoice->id,

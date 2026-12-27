@@ -4,13 +4,121 @@ namespace App\Services\Fiscal;
 
 use App\Domain\DTO\Fiscal\FiscalContextDTO;
 use App\Domain\DTO\Fiscal\FiscalDecisionDTO;
+use App\Enum\Tax\FiscalActivity;
+use App\Enum\Tax\IbsCbsRegime;
+use App\Models\FiscalDocumentItem;
 use App\Models\FiscalProfile;
 use App\Models\ProductTax;
 use App\Services\Fiscal\Actions\ResolveCfopAction;
 use App\Services\Fiscal\TaxRegimeStrategies\TaxRegimeStrategyFactory;
+use Illuminate\Validation\ValidationException;
 
 class FiscalDecisionService
 {
+    /** RTC determination uses the same decision DTO, with exact decimal calculation memory. */
+    public function resolveRtcItem(FiscalDocumentItem $item, FiscalResolutionData $data): FiscalDecisionDTO
+    {
+        $document = $data->document;
+        $profile = $data->profile;
+        $period = $data->period;
+        if (! $profile || ! $period || $period->fiscal_profile_id !== $profile->id) {
+            throw ValidationException::withMessages(['regime' => 'Configure o perfil e o regime IBS/CBS vigentes na data do documento.']);
+        }
+        $item->setRelation('fiscalDocument', $document);
+        $item->setRelation('product', $data->products->get($item->product_id));
+        $original = $item->originItems->first();
+        $originalMemory = data_get($original?->fiscal_snapshot, 'metadata.rtc');
+        if ($document->isPurchaseReturn() && ! is_array($originalMemory)) {
+            throw ValidationException::withMessages(['origin' => 'Vincule uma origem autorizada com memória RTC. Origem importada sem memória exige conferência contratual.']);
+        }
+        if ($document->isPurchaseReturn() && is_array($originalMemory)) {
+            // A return is determined by the authorized source, even if its category was archived later.
+            $assignment = [
+                'category_id' => $originalMemory['category_id'], 'source' => 'original',
+                'activity' => FiscalActivity::from($originalMemory['activity']),
+                'classification' => $originalMemory['parameters']['classification'],
+                'requisition_item_id' => $originalMemory['requisition_item_id'] ?? null,
+            ];
+        } else {
+            $assignment = app(FiscalRevenueCategoryResolver::class)->resolveFiscalItem($item, $data);
+            $assignment['category_id'] = $assignment['category']->id;
+        }
+        $context = FiscalContextDTO::fromFiscalDocumentItem($document, $item, in_array($assignment['activity'], [FiscalActivity::MANUFACTURING, FiscalActivity::CUSTOM_MANUFACTURING], true));
+        $resolver = app(FiscalRuleResolver::class);
+        $rule = $resolver->resolveRtc($context, $profile, $data);
+        if (! $rule) {
+            throw ValidationException::withMessages(['rule' => 'Nenhuma regra IBS/CBS compatível com a operação, empresa e regime vigente.']);
+        }
+        if ($assignment['classification'] !== null && $assignment['classification'] !== $rule->classificacao_tributaria_ibs_cbs) {
+            throw ValidationException::withMessages(['classification' => 'A classificação específica do item diverge da regra fiscal. Configure uma regra compatível.']);
+        }
+        $parameters = $resolver->rtcParameters($context, $profile, $assignment['category_id'], $original, $data);
+        $memory = [
+            'version' => 1,
+            'company_id' => $context->companyId,
+            'document_id' => $document->id,
+            'item_id' => $item->id,
+            'item_number' => $item->item_number,
+            'quantity' => (string) $item->quantity,
+            'document_type' => $context->documentType,
+            'issued_at' => $context->issuedAt->toDateString(),
+            'profile_id' => $profile->id,
+            'regime_period_id' => $period->id,
+            'tax_regime' => $period->tax_regime->value,
+            'regime' => $period->ibs_cbs_regime->value,
+            'category_id' => $assignment['category_id'],
+            'category_source' => $assignment['source'],
+            'classification_source' => $assignment['source'] === 'original' ? 'original' : ($assignment['classification'] !== null ? 'item' : 'rule'),
+            'activity' => $assignment['activity']->value,
+            'requisition_item_id' => $assignment['requisition_item_id'],
+            'production_order_id' => $assignment['source'] === 'original' ? ($originalMemory['production_order_id'] ?? null)
+                : $data->origins->get($item->requisition_item_id)?->requisition?->production_order_id,
+            'context' => $context->toArray(),
+            'parameters' => $parameters,
+            'rounding' => 'half_up_per_item_2_decimals',
+            'status' => 'calculated',
+        ];
+        if ($parameters['source'] === 'original') {
+            $memory = app(FiscalReturnCalculation::class)->calculate($item, $memory);
+        } elseif ($parameters['source'] === 'none') {
+            $memory['status'] = 'not_applicable';
+            $memory['ibs_total'] = null;
+            $memory['taxes'] = app(FiscalTaxCalculator::class)->calculate([], [], []);
+        } else {
+            // Only integral taxation has a verified arithmetic treatment at this stage.
+            // Catalog flags never supply a reduction or deferral percentage.
+            if ($parameters['classification'] !== '000001') {
+                throw ValidationException::withMessages(['classification' => 'Tratamento especial sem cálculo verificado: configure os parâmetros e o contrato antes de emitir.']);
+            }
+            $regime = $period->ibs_cbs_regime;
+            $groups = $regime === IbsCbsRegime::SIMPLES_DAS ? ['ibs', 'cbs'] : ['ibs_state', 'ibs_city', 'cbs'];
+            $baseGroups = match ($regime) {
+                IbsCbsRegime::SIMPLES_DAS => ['sn'],
+                IbsCbsRegime::REGULAR => ['regular'],
+                IbsCbsRegime::IBS_REGULAR_CBS_DAS => ['sn', 'regular'],
+            };
+            $memory['base_calculation'] = app(FiscalBaseDeterminer::class)->determine($item, $parameters['base_policy'] ?? [], $baseGroups);
+            $bases = $memory['base_calculation']['bases'];
+            $bases['cbs'] = $bases[$regime === IbsCbsRegime::REGULAR ? 'regular' : 'sn'];
+            if ($regime === IbsCbsRegime::SIMPLES_DAS) {
+                $bases['ibs'] = $bases['sn'];
+            } else {
+                $bases['ibs_state'] = $bases['ibs_city'] = $bases['regular'];
+            }
+            $memory['taxes'] = app(FiscalTaxCalculator::class)->calculate($bases, $parameters['rates'], $groups);
+            $memory['ibs_total'] = $regime === IbsCbsRegime::SIMPLES_DAS ? $memory['taxes']['ibs']['amount']
+                : bcadd($memory['taxes']['ibs_state']['amount'], $memory['taxes']['ibs_city']['amount'], 2);
+        }
+
+        return FiscalDecisionDTO::fromArray([
+            'cfop' => $parameters['cfop'],
+            'cst_ibs_cbs' => $memory['parameters']['cst'],
+            'classificacao_tributaria_ibs_cbs' => $memory['parameters']['classification'],
+            'source' => 'rtc',
+            'metadata' => ['rtc' => $memory],
+        ]);
+    }
+
     /**
      * Resolve a decisão fiscal para um contexto.
      *
@@ -20,6 +128,9 @@ class FiscalDecisionService
      */
     public function resolve(FiscalContextDTO $context): FiscalDecisionDTO
     {
+        if ($context->issuedAt->toDateString() >= '2027-01-01') {
+            throw ValidationException::withMessages(['rtc' => 'A determinação fiscal de 2027 exige o item e suas origens. Utilize ResolveFiscalContextAction.']);
+        }
         $profile = FiscalProfile::where('company_id', $context->companyId)
             ->where('is_active', true)
             ->first();
@@ -112,6 +223,9 @@ class FiscalDecisionService
      */
     public function resolveNfse(FiscalContextDTO $context): FiscalDecisionDTO
     {
+        if ($context->issuedAt->toDateString() >= '2027-01-01') {
+            throw ValidationException::withMessages(['rtc' => 'Regras de serviço e contrato de cálculo RTC da NFS-e pendentes de verificação.']);
+        }
         $profile = $this->getActiveProfile($context->companyId);
 
         $issAliquota = $context->serviceTaxRate

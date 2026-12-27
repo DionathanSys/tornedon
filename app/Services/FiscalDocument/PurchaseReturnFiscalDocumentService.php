@@ -14,6 +14,8 @@ use App\Enum\FiscalDocument\Status;
 use App\Models\FiscalDocument;
 use App\Models\FiscalDocumentItem;
 use App\Models\FiscalDocumentItemOrigin;
+use App\Services\Fiscal\Actions\PersistFiscalSnapshotAction;
+use App\Services\Fiscal\Actions\ResolveFiscalContextAction;
 use App\Services\Fiscal\FiscalDecisionService;
 use App\Services\FiscalDocumentItem\FiscalDocumentItemService;
 use App\Traits\HandlesServiceResponse;
@@ -133,6 +135,18 @@ class PurchaseReturnFiscalDocumentService
                     ]);
                 }
 
+                if ($returnDocument->issued_at?->toDateString() >= '2027-01-01') {
+                    $resolver = app(ResolveFiscalContextAction::class);
+                    $decisions = $resolver->execute($returnDocument, collect($createdItems)->all());
+                    if ($resolver->hasError() || $decisions === []) {
+                        throw new \RuntimeException($resolver->getMessage() ?? 'Memória fiscal de origem indisponível para devolução.');
+                    }
+                    $persister = app(PersistFiscalSnapshotAction::class);
+                    if (! $persister->execute($returnDocument, $decisions)) {
+                        throw new \RuntimeException($persister->getMessage());
+                    }
+                }
+
                 $this->setSuccess('Nota de devolução gerada com sucesso.');
 
                 Log::info('PurchaseReturnFiscalDocumentService: nota de devolução gerada', [
@@ -238,7 +252,8 @@ class PurchaseReturnFiscalDocumentService
         $originQuantity = max((float) $originItem->quantity, 0.0001);
         $quantityRatio = min(max($quantity / $originQuantity, 0), 1);
         $totalPrice = round((float) $originItem->total_price * $quantityRatio, 2);
-        $decision = $this->resolveReturnFiscalDecision($returnDocument, $originItem);
+        $rtc = $returnDocument->issued_at?->toDateString() >= '2027-01-01';
+        $decision = $rtc ? null : $this->resolveReturnFiscalDecision($returnDocument, $originItem);
 
         if ($decision instanceof FiscalDecisionDTO) {
             $taxData = $decision->toTaxData($totalPrice);
@@ -247,7 +262,7 @@ class PurchaseReturnFiscalDocumentService
             if ($this->isCompleteIbsCbs($originIbsCbs)) {
                 data_set($taxData, 'imposto.ibs_cbs', $originIbsCbs);
             }
-        } elseif (($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
+        } elseif (! $rtc && ($taxData['imposto'] ?? null) === null && $fiscalSnapshot !== []) {
             $taxData = array_replace_recursive(
                 $taxData,
                 FiscalDecisionDTO::fromArray($fiscalSnapshot)->toTaxData($totalPrice)

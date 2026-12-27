@@ -3,7 +3,6 @@
 namespace App\Services\FiscalDocument\Validators;
 
 use App\Enum\FiscalDocument\DocumentModel;
-use App\Models\FiscalDocument;
 use App\Services\FiscalDocument\Validators\Items\NfeItemValidator;
 use App\Services\FiscalDocument\Validators\Items\NfseItemValidator;
 use Illuminate\Validation\ValidationException;
@@ -31,7 +30,7 @@ class FiscalDocumentValidatorResolver
         $documentType = $data['document_type'] ?? null;
 
         $specificValidated = match ($documentType) {
-            DocumentModel::NFE->value  => NfeDocumentValidator::validateCreate($data),
+            DocumentModel::NFE->value => NfeDocumentValidator::validateCreate($data),
             DocumentModel::NFSE->value => NfseDocumentValidator::validateCreate($data),
             default => [],
         };
@@ -56,7 +55,7 @@ class FiscalDocumentValidatorResolver
 
                 // 4. Valida que existe CFOP configurado para a operação selecionada
                 if (! empty($data['operation_nature'])) {
-                    FiscalProfileValidator::validateOperationNatureConfigured($companyId, $data['operation_nature']);
+                    FiscalProfileValidator::validateOperationNatureConfigured($companyId, $data['operation_nature'], $data['issued_at'] ?? null);
                 }
             }
         }
@@ -80,7 +79,7 @@ class FiscalDocumentValidatorResolver
 
         if ($documentType) {
             $specificValidated = match ($documentType) {
-                DocumentModel::NFE->value  => NfeDocumentValidator::validateUpdate($data),
+                DocumentModel::NFE->value => NfeDocumentValidator::validateUpdate($data),
                 DocumentModel::NFSE->value => NfseDocumentValidator::validateUpdate($data),
                 default => [],
             };
@@ -91,7 +90,7 @@ class FiscalDocumentValidatorResolver
         // 3. Regras de itens por modelo (apenas se itens foram enviados na atualização)
         if (! empty($data['items']) && $documentType) {
             match ($documentType) {
-                DocumentModel::NFE->value  => NfeItemValidator::validate($data),
+                DocumentModel::NFE->value => NfeItemValidator::validate($data),
                 DocumentModel::NFSE->value => NfseItemValidator::validate($data),
                 default => null,
             };
