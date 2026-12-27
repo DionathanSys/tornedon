@@ -22,7 +22,6 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
 use Filament\Support\Enums\Size;
-use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Enums\ColumnManagerLayout;
 use Filament\Tables\Filters\SelectFilter;
@@ -180,9 +179,8 @@ class StockMovementsTable
             ->persistSortInSession()
             ->persistFiltersInSession()
             ->persistSearchInSession()
-            ->columnManagerColumns(['default' => 1, 'md' => 4])
+            ->columnManagerColumns(4)
             ->columnManagerLayout(ColumnManagerLayout::Modal)
-            ->columnManagerWidth(Width::FiveExtraLarge)
             ->columnManagerMaxHeight('400px');
     }
 
