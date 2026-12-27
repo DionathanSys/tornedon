@@ -180,7 +180,8 @@ class StockMovementsTable
             ->persistFiltersInSession()
             ->persistSearchInSession()
             ->columnManagerColumns(4)
-            ->columnManagerLayout(ColumnManagerLayout::Modal);
+            ->columnManagerLayout(ColumnManagerLayout::Modal)
+            ->columnManagerMaxHeight('400px');
     }
 
     public static function resolveRecordUrl(StockMovement $record): ?string
