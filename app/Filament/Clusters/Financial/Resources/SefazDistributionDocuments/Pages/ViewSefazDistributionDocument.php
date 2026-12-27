@@ -180,7 +180,7 @@ class ViewSefazDistributionDocument extends ViewRecord
                                 ->label('Outros Códigos (Ref. / Cód.)')
                                 ->keyLabel('Ref.')
                                 ->valueLabel('Cód.')
-                                ->columnSpan(['md' => 4, 'lg' => 8])
+                                ->columnSpan(4)
                                 ->addActionLabel('Adicionar referência'),
                             TextInput::make('barcode')
                                 ->label('EAN')
