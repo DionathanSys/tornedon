@@ -49,6 +49,12 @@ final class FiscalRegimePeriodService
             $before = $period->exists ? $this->audit->snapshot($period) : null;
             $period->fill($values);
             $period->valid_until = $end;
+            if ($period->exists && $period->rates()->whereBelongsTo($company)->lockForUpdate()->get()->contains(
+                fn ($rate) => $period->isDirty('ibs_cbs_regime') || $rate->valid_from < $period->valid_from
+                    || ($period->valid_until && (! $rate->valid_until || $rate->valid_until > $period->valid_until))
+            )) {
+                throw ValidationException::withMessages(['valid_from' => 'Existem alíquotas vinculadas. Preserve o regime e ajuste primeiro as datas das alíquotas.']);
+            }
             if (! $period->exists) {
                 $period->company()->associate($company);
                 $period->fiscalProfile()->associate($profile);

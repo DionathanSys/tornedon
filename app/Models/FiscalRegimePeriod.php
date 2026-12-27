@@ -6,6 +6,7 @@ use App\Enum\Tax\IbsCbsRegime;
 use App\Enum\Tax\TaxRegime;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class FiscalRegimePeriod extends Model
 {
@@ -21,6 +22,11 @@ class FiscalRegimePeriod extends Model
     public function fiscalProfile(): BelongsTo
     {
         return $this->belongsTo(FiscalProfile::class);
+    }
+
+    public function rates(): HasMany
+    {
+        return $this->hasMany(FiscalEffectiveRate::class);
     }
 
     public function company(): BelongsTo
