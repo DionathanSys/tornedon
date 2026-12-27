@@ -7,6 +7,7 @@ use App\Enum\FiscalDocument\Status;
 use App\Jobs\ProcessQueuedNfseEmissionJob;
 use App\Models\FiscalDocument;
 use App\Models\FiscalProfile;
+use App\Services\Fiscal\NfseRtcDocumentService;
 use App\Services\FiscalDocument\Actions\CancelNfseAction;
 use App\Services\FiscalDocument\Actions\ConsultNfseAction;
 use App\Services\FiscalDocument\Actions\PrintNfsePdfAction;
@@ -72,6 +73,7 @@ class NfseDocumentService
             }
 
             $preflightService = app(FiscalEmissionPreflightService::class);
+            app(NfseRtcDocumentService::class)->prepareMissingMemory($doc);
             $preflight = $preflightService->validateForQueue($doc);
 
             if ($preflight === null || $preflightService->hasError()) {

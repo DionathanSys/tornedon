@@ -327,6 +327,14 @@ class ServiceOrderForm
                                             ->helperText('Deixe vazio para usar o município do Perfil Fiscal/empresa. Não é deduzido do texto do local.')
                                             ->columnSpan(['md' => 2, 'lg' => 3])
                                             ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
+                                        DatePicker::make('service_provided_at')->label('Data fiscal da prestação')
+                                            ->nullable()->helperText('Fato gerador informado pelo responsável; não é inferido do encerramento ou da fatura.')
+                                            ->columnSpan(['md' => 2, 'lg' => 3])
+                                            ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
+                                        DatePicker::make('competence_at')->label('Competência fiscal do serviço')
+                                            ->nullable()->helperText('Serviço ordinário: corresponde à data da prestação. Necessária para RTC de 2027.')
+                                            ->columnSpan(['md' => 2, 'lg' => 3])
+                                            ->disabled(fn ($record, $operation) => $operation === 'edit' ? ! $record?->state()?->canEdit() : false),
                                     ]),
 
                                 ComponentsLivewire::make(ItemsRelationManager::class, fn (ServiceOrder $record) => [

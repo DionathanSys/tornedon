@@ -244,6 +244,14 @@ class FiscalDocumentForm
                                             ->required()
                                             ->disabledOn('edit')
                                             ->columnSpan(['md' => 2, 'lg' => 2]),
+                                        DatePicker::make('service_provided_at')->label('Data fiscal da prestação')
+                                            ->visible(fn (Get $get) => $get('document_type') === DocumentModel::NFSE->value)
+                                            ->nullable()->columnSpan(['md' => 2, 'lg' => 2])
+                                            ->helperText('Informar o fato gerador, sem inferir da emissão ou movimentação.'),
+                                        DatePicker::make('competence_at')->label('Competência do serviço')
+                                            ->visible(fn (Get $get) => $get('document_type') === DocumentModel::NFSE->value)
+                                            ->nullable()->columnSpan(['md' => 2, 'lg' => 2])
+                                            ->helperText('Serviço ordinário: corresponde à data da prestação.'),
                                         TextEntry::make('operation_type_display')
                                             ->label('Tipo de Operação')
                                             ->formatStateUsing(fn ($state): ?string => $state instanceof OperationType

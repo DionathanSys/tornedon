@@ -62,6 +62,8 @@ class ServiceOrder extends Model
         'equipment_id',
         'location',
         'service_city_code',
+        'service_provided_at',
+        'competence_at',
         'customer_observations',
         'reported_by_name',
         'reported_by_role',
@@ -100,6 +102,8 @@ class ServiceOrder extends Model
 
     protected $casts = [
         'order_date' => 'date',
+        'service_provided_at' => 'date',
+        'competence_at' => 'date',
         'entry_mileage' => 'integer',
         'scheduled_date' => 'date',
         'limit_date' => 'date',

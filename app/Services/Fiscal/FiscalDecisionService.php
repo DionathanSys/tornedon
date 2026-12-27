@@ -11,10 +11,113 @@ use App\Models\FiscalProfile;
 use App\Models\ProductTax;
 use App\Services\Fiscal\Actions\ResolveCfopAction;
 use App\Services\Fiscal\TaxRegimeStrategies\TaxRegimeStrategyFactory;
+use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use Illuminate\Validation\ValidationException;
 
 class FiscalDecisionService
 {
+    public function resolveRtcNfseItem(FiscalDocumentItem $item, FiscalResolutionData $data): FiscalDecisionDTO
+    {
+        $document = $data->document;
+        if ($document->operation_type !== null && $document->operation_type->value !== '1') {
+            throw ValidationException::withMessages(['rtc' => 'O contrato NFS-e suportado é de emissão pelo prestador; nota de entrada exige fluxo próprio.']);
+        }
+        if (! $document->service_provided_at || ! $document->competence_at
+            || ! $document->service_provided_at->isSameDay($document->competence_at)
+            || $document->service_provided_at->toDateString() < '2027-01-01' || $document->service_provided_at->toDateString() > '2032-12-31'
+            || $document->service_provided_at->toDateString() > $document->issued_at?->toDateString()) {
+            throw ValidationException::withMessages(['rtc' => 'Informe prestação e competência iguais para serviço ordinário de 2027–2032, não posteriores à emissão; não inferir pela movimentação.']);
+        }
+        $parameters = app(NfseRtcParameters::class)->resolve($item, $data);
+        $signature = $parameters['signature'];
+        $policy = $parameters['parameters']['base_policy'];
+        $composition = app(NfseFiscalComposition::class)->fiscalItem($item);
+        $compatibility = null;
+        if ($document->invoice_id) {
+            $invoice = $document->invoice()->where('company_id', $document->company_id)->first();
+            if (! $invoice || (int) $invoice->customer_id !== (int) $document->customer_id) {
+                throw ValidationException::withMessages(['rtc' => 'A NFS-e não corresponde à empresa/cliente da fatura.']);
+            }
+            $compatibility = app(InvoiceServiceCompatibilityService::class)->ensureCompatible($invoice, $document->issued_at, $document->nfse_model);
+            if (! collect($compatibility['sources'])->contains('service_id', $item->service_id)) {
+                throw ValidationException::withMessages(['rtc' => 'Serviço representativo não pertence às OS da fatura.']);
+            }
+            foreach ($signature as $field => $value) {
+                if (($compatibility['signature'][$field] ?? null) !== $value) {
+                    throw ValidationException::withMessages(['rtc' => 'Serviço representativo diverge do tratamento comum das OS: '.$field.'.']);
+                }
+            }
+            $composition = app(NfseFiscalComposition::class)->invoice($invoice);
+            $grossRepresentation = $data->profile->allow_unconditional_discount_nfse;
+            $expectedGross = $grossRepresentation ? $composition['gross'] : $composition['net'];
+            $expectedDiscount = $grossRepresentation ? $composition['discount'] : '0.00';
+            if (FiscalDecimal::cents($item->getAttributes()['total_price']) !== $expectedGross
+                || FiscalDecimal::cents($item->getAttributes()['discount_amount'] ?? null) !== $expectedDiscount) {
+                throw ValidationException::withMessages(['rtc' => 'NFS-e diverge dos itens, descontos rateados ou deslocamento das OS. Regere a composição sem alterar o comercial.']);
+            }
+            if ($document->service_provided_at->toDateString() !== $compatibility['service_provided_at']
+                || $document->competence_at->toDateString() !== $compatibility['competence_at']) {
+                throw ValidationException::withMessages(['rtc' => 'Prestação/competência da nota divergem das OS.']);
+            }
+        }
+        if ($composition['travel'] !== '0.00' && $policy['nfse']['travel'] !== 'service') {
+            throw ValidationException::withMessages(['rtc' => 'Deslocamento exige tratamento explícito como serviço, sem omissão na nota.']);
+        }
+        $city = $compatibility['signature']['service_city_code'] ?? $item->fiscal_snapshot['service_city_code']
+            ?? $data->profile->default_service_city_code ?? $document->company->address['city_code'] ?? null;
+        if (! preg_match('/^[0-9]{7}$/D', (string) $city)) {
+            throw ValidationException::withMessages(['rtc' => 'Informe o município fiscal da prestação, sem inferir código IBGE pelo texto do local.']);
+        }
+        $input = $item->tax_data ?? [];
+        if (array_diff(array_keys($input), ['iss'])) {
+            throw ValidationException::withMessages(['rtc' => 'Retenções federais/ajustes adicionais exigem tratamento próprio; não omitir grupos nem aplicar PIS/Cofins legados em 2027.']);
+        }
+        $basePolicy = ['basis' => $policy['basis'], 'iss' => [], 'sn' => [], 'regular' => ['iss']];
+        $issBase = app(FiscalBaseDeterminer::class)->determine($item, $basePolicy, ['iss']);
+        $iss = app(FiscalTaxCalculator::class)->calculate(['iss' => $issBase['bases']['iss']], ['iss_rate' => $signature['iss_rate']], ['iss'])['iss'];
+        $baseItem = clone $item;
+        $baseItem->tax_data = ['iss' => ['valor' => $iss['amount']]];
+        $regime = $data->period->ibs_cbs_regime;
+        $baseNames = match ($regime) {
+            IbsCbsRegime::SIMPLES_DAS => ['sn'],
+            IbsCbsRegime::REGULAR => ['regular'],
+            IbsCbsRegime::IBS_REGULAR_CBS_DAS => ['sn', 'regular'],
+        };
+        $baseCalculation = app(FiscalBaseDeterminer::class)->determine($baseItem, $basePolicy, $baseNames);
+        if (isset($baseCalculation['bases']['sn']) && $parameters['parameters']['indicators']['tpRBSN'] === 0) {
+            $baseCalculation['bases']['sn']['amount'] = '0.00';
+        }
+        $none = $parameters['parameters']['source'] === 'none';
+        $groups = $none ? [] : ($regime === IbsCbsRegime::SIMPLES_DAS ? ['ibs', 'cbs'] : ['ibs_state', 'ibs_city', 'cbs']);
+        $bases = ['iss' => $issBase['bases']['iss']];
+        if (! $none) {
+            $bases['cbs'] = $baseCalculation['bases'][$regime === IbsCbsRegime::REGULAR ? 'regular' : 'sn'];
+            if ($regime === IbsCbsRegime::SIMPLES_DAS) {
+                $bases['ibs'] = $baseCalculation['bases']['sn'];
+            } else {
+                $bases['ibs_state'] = $bases['ibs_city'] = $baseCalculation['bases']['regular'];
+            }
+        }
+        $taxes = app(FiscalTaxCalculator::class)->calculate($bases, $signature, [...$groups, 'iss']);
+        $taxData = ['iss' => ['exigibilidade' => '1', 'aliquota' => $signature['iss_rate'], 'valor' => $taxes['iss']['amount'], 'retido' => $signature['iss_withheld']]];
+        if (isset($input['iss']) && $input['iss'] != $taxData['iss']) {
+            throw ValidationException::withMessages(['rtc' => 'ISS manual do item diverge do cadastro/enquadramento e da base de serviços.']);
+        }
+        $memory = ['version' => 1, 'company_id' => (int) $document->company_id, 'document_id' => $document->id, 'item_id' => $item->id,
+            'provider_context' => ['service_city_code' => $city, 'issuer_document' => $document->company->document_number,
+                'iss_regime' => $data->profile->nfse_nacional_regime_apuracao, 'special_tax_regime' => $data->profile->nfse_special_tax_regime],
+            'identity' => NfseRtcDocumentService::identity($document), 'inputs' => NfseRtcDocumentService::inputs($item),
+            'input_tax_data' => $input, 'tax_data' => $taxData, 'profile_id' => $data->profile->id, 'regime_period_id' => $data->period->id,
+            'tax_regime' => $data->period->tax_regime->value, 'regime' => $regime->value, 'parameters' => $parameters['parameters'],
+            'signature' => $signature, 'origin' => $parameters['origin'], 'context' => $parameters['context'],
+            'composition' => $composition, 'compatibility' => $compatibility, 'base_calculation' => $baseCalculation,
+            'iss_base_calculation' => $issBase, 'taxes' => $taxes, 'rounding' => 'half_up_single_consolidated_nfse_item',
+            'status' => $none ? 'not_applicable' : 'calculated'];
+
+        return FiscalDecisionDTO::fromArray(['source' => 'rtc_nfse', 'iss_rate' => $signature['iss_rate'],
+            'iss_withheld' => $signature['iss_withheld'], 'iss_exigibilidade' => '1', 'metadata' => ['rtc_nfse' => $memory]]);
+    }
+
     /** RTC determination uses the same decision DTO, with exact decimal calculation memory. */
     public function resolveRtcItem(FiscalDocumentItem $item, FiscalResolutionData $data): FiscalDecisionDTO
     {

@@ -14,6 +14,7 @@ use App\Models\FiscalEffectiveRate;
 use App\Models\FiscalProfile;
 use App\Models\FiscalRegimePeriod;
 use App\Models\FiscalRevenueCategory;
+use App\Models\FiscalRule;
 use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\Service;
@@ -80,7 +81,9 @@ class InvoiceServiceCompatibilityTest extends TestCase
     {
         $order ??= ServiceOrder::create($extra + ['number' => 'OS-'.$service->service_code, 'company_id' => $this->company->id,
             'customer_id' => $this->invoice->customer_id, 'invoice_id' => $this->invoice->id, 'order_date' => '2026-12-27',
-            'status' => State::CLOSED, 'priority' => Priority::NORMAL, 'type' => Type::MAINTENANCE, 'created_by' => $this->actor->id]);
+            'status' => State::CLOSED, 'priority' => Priority::NORMAL, 'type' => Type::MAINTENANCE, 'created_by' => $this->actor->id,
+            'service_provided_at' => $this->invoice->invoice_date->year >= 2027 ? $this->invoice->invoice_date : null,
+            'competence_at' => $this->invoice->invoice_date->year >= 2027 ? $this->invoice->invoice_date : null]);
         $order->items()->create(['service_id' => $service->id, 'quantity' => 1, 'unit_price' => 100, 'discount_amount' => 10, 'created_by' => $this->actor->id]);
 
         return $order;
@@ -104,11 +107,16 @@ class InvoiceServiceCompatibilityTest extends TestCase
         $this->invoice->update(['invoice_date' => '2027-01-10']);
         $this->profile->update(['tax_regime' => TaxRegime::SIMPLES_NACIONAL, 'nfse_nacional_regime_apuracao' => '1']);
         $category = new FiscalRevenueCategory(['code' => 'S', 'name' => 'Serviços', 'item_type' => 'service', 'activity_type' => 'Manutenção',
-            'activity_scope' => 'service', 'simples_activity_code' => '01', 'is_active' => true]);
+            'activity_scope' => 'service', 'simples_activity_code' => '07', 'is_active' => true]);
         $category->forceFill(['company_id' => $this->company->id])->save();
         $this->profile->update(['default_service_category_id' => $category->id]);
         $period = FiscalRegimePeriod::create(['company_id' => $this->company->id, 'fiscal_profile_id' => $this->profile->id,
             'tax_regime' => TaxRegime::SIMPLES_NACIONAL, 'ibs_cbs_regime' => 'simples_das', 'valid_from' => '2027-01-01']);
+        FiscalRule::create(['document_type' => 'nfse', 'company_id' => $this->company->id, 'fiscal_profile_id' => $this->profile->id,
+            'tax_regime' => TaxRegime::SIMPLES_NACIONAL, 'cst_ibs_cbs' => '000', 'classificacao_tributaria_ibs_cbs' => '000001',
+            'ibs_cbs_source' => 'category', 'valid_from' => '2027-01-01', 'is_active' => true,
+            'rtc_base_policy' => ['basis' => 'Teste fictício', 'contributions' => 'omit_2027',
+                'nfse' => ['adjustments' => 'none', 'bases' => 'nt009_2027', 'travel' => 'service', 'authority' => 'provider']]]);
 
         return FiscalEffectiveRate::create(['company_id' => $this->company->id, 'fiscal_revenue_category_id' => $category->id,
             'fiscal_regime_period_id' => $period->id, 'valid_from' => '2027-01-01', 'valid_until' => '2027-01-31',
@@ -234,6 +242,9 @@ class InvoiceServiceCompatibilityTest extends TestCase
     {
         $rate = $this->rtc();
         FiscalRegimePeriod::findOrFail($rate->fiscal_regime_period_id)->update(['ibs_cbs_regime' => $regime]);
+        if ($regime === 'regular') {
+            FiscalRule::where('document_type', 'nfse')->firstOrFail()->update(['ibs_cbs_source' => 'regular']);
+        }
         if ($regime !== 'simples_das') {
             $rate->update(['ibs_rate' => null, 'ibs_state_rate' => '0.0000', 'ibs_city_rate' => '0.0000']);
         }
@@ -255,10 +266,13 @@ class InvoiceServiceCompatibilityTest extends TestCase
         $this->assertDatabaseCount('fiscal_documents', 0);
         // Compatibility does not claim that the RTC provider contract is ready.
         $service = app(InvoiceService::class);
-        $this->assertNull($service->createFiscalDocument($this->invoice->fresh(), ['document_type' => 'nfse', 'nfse_model' => 'nacional',
-            'issued_at' => '2027-01-10', 'nfse_service_id' => $first->id], $this->actor->id, false));
-        $this->assertStringContainsString('pendente de contrato', $service->getMessage());
-        $this->assertDatabaseCount('fiscal_documents', 0);
+        $note = $service->createFiscalDocument($this->invoice->fresh(), ['document_type' => 'nfse', 'nfse_model' => 'nacional',
+            'issued_at' => '2027-01-10', 'nfse_service_id' => $first->id], $this->actor->id, false);
+        $this->assertNotNull($note, (string) $service->getMessage());
+        $send = new SendNfseAction($this->actor->id);
+        $this->assertFalse($send->execute($note));
+        $this->assertStringContainsString('pendente de contrato', $send->getMessage());
+        $this->assertDatabaseCount('fiscal_documents', 1);
     }
 
     public static function missingRtc(): array
@@ -280,7 +294,7 @@ class InvoiceServiceCompatibilityTest extends TestCase
         $category = $rate->category->replicate();
         $category->code = 'S2';
         if ($field === 'activity') {
-            $category->simples_activity_code = '02';
+            $category->simples_activity_code = '14';
         }
         $category->save();
         $otherRate = $rate->replicate();
@@ -309,12 +323,15 @@ class InvoiceServiceCompatibilityTest extends TestCase
         match ($case) {
             'regime' => FiscalRegimePeriod::whereKey($rate->fiscal_regime_period_id)->update(['valid_from' => '2027-02-01']),
             'category' => $rate->category->update(['is_active' => false]),
-            'classification' => $service->update(['ibs_cbs_classification_code' => null]),
+            'classification' => $service->update(['ibs_cbs_classification_code' => '400001']),
             'operation' => $service->update(['ibs_cbs_operation_code' => null]),
             'personal' => $service->update(['ibs_cbs_personal_use' => null]),
             'iss' => $service->update(['iss_exigibility' => null]),
             'rate' => $rate->update(['ibs_rate' => null]),
-            'expired' => $this->invoice->update(['invoice_date' => '2027-02-01']),
+            'expired' => (function () {
+                $this->invoice->update(['invoice_date' => '2027-02-01']);
+                $this->invoice->serviceOrders()->update(['service_provided_at' => '2027-02-01', 'competence_at' => '2027-02-01']);
+            })(),
             'special' => $service->update(['ibs_cbs_classification_code' => '200004']),
             'foreign' => DB::table('services')->where('id', $service->id)->update(['company_id' => Company::create(['name' => 'Outra', 'address' => [], 'created_by' => $this->actor->id])->id]),
         };

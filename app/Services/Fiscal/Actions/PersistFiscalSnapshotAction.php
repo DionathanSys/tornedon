@@ -7,6 +7,7 @@ use App\Models\FiscalDocument;
 use App\Models\FiscalProfile;
 use App\Services\Fiscal\FiscalDecimal;
 use App\Services\Fiscal\NfeRtcTaxAdapter;
+use App\Services\Fiscal\NfseRtcDocumentService;
 use App\Support\Fiscal\FiscalItemAmounts;
 use App\Traits\HandlesActionResponse;
 use Illuminate\Support\Facades\DB;
@@ -65,6 +66,20 @@ class PersistFiscalSnapshotAction
                     $updateData = [
                         'fiscal_snapshot' => array_replace($item->fiscal_snapshot ?? [], $decision->toSnapshotArray()),
                     ];
+
+                    $nfse = $decision->metadata['rtc_nfse'] ?? null;
+                    if ($nfse !== null) {
+                        if (! $isNfse || $nfse['company_id'] !== (int) $document->company_id || $nfse['document_id'] !== $document->id
+                            || $nfse['item_id'] !== $item->id || $nfse['identity'] !== NfseRtcDocumentService::identity($document)
+                            || $nfse['inputs'] !== NfseRtcDocumentService::inputs($item)) {
+                            throw new \LogicException('Memória NFS-e não corresponde ao documento/item atual.');
+                        }
+                        $document->update(['fiscal_profile_id' => $nfse['profile_id'], 'tax_regime_used' => $nfse['tax_regime']]);
+                        $item->update($updateData + ['tax_data' => $nfse['tax_data'], 'iss_rate' => $nfse['signature']['iss_rate'],
+                            'iss_withheld' => $nfse['signature']['iss_withheld'], 'iss_exigibility' => '1', 'iss_amount' => $nfse['taxes']['iss']['amount']]);
+
+                        continue;
+                    }
 
                     $rtc = $decision->metadata['rtc'] ?? null;
                     if ($rtc !== null) {

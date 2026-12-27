@@ -215,6 +215,9 @@ class FiscalDecisionDTO
      */
     public function toNfseTaxData(float $valorServicos): array
     {
+        if (isset($this->metadata['rtc_nfse'])) {
+            throw new \LogicException('RTC NFS-e utiliza memória decimal e bases próprias; não recalcular pela base comum legada.');
+        }
         $issValor = round($valorServicos * ($this->issAliquota ?? 0) / 100, 2);
 
         return [

@@ -6,11 +6,14 @@ use App\Enum\FiscalDocument\IssuerType;
 use App\Enum\FiscalDocument\MunicipalTaxOperationType;
 use App\Enum\FiscalDocument\NationalWithholdingType;
 use App\Models\FiscalDocument;
+use App\Services\Fiscal\NfseRtcDocumentService;
+use App\Services\Fiscal\NfseRtcTaxAdapter;
 use App\Services\FiscalDocument\Contracts\NfsePayloadBuilder;
 use App\Services\FiscalDocument\Validators\NfseNacionalV1Validator;
 use App\Support\Fiscal\FiscalItemAmounts;
 use App\Traits\HandlesActionResponse;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Monta o payload NFS-e no formato nacional (DPS/NFS-e Nacional) — V1.
@@ -53,6 +56,14 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
                 'rps_series' => $fiscalDocument->rps_series,
             ]);
 
+            $rtc = NfseRtcDocumentService::applies($fiscalDocument);
+            if ($rtc) {
+                $previewNumber = $fiscalDocument->rps_number;
+                $previewSeries = $fiscalDocument->rps_series;
+                app(NfseRtcDocumentService::class)->ensureReady($fiscalDocument);
+                $fiscalDocument->rps_number ??= $previewNumber;
+                $fiscalDocument->rps_series ??= $previewSeries;
+            }
             $fiscalDocument->loadMissing([
                 'company',
                 'customer.address',
@@ -66,7 +77,7 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
             $address = $customer?->resolveAddressForCompany($fiscalDocument->company_id);
             $profile = $fiscalDocument->fiscalProfile ?? $company->fiscalProfile;
 
-            $issuedAt = now()->format('Y-m-d\TH:i:sP');
+            $issuedAt = $rtc ? $fiscalDocument->issued_at->copy()->setTime(now()->hour, now()->minute, now()->second)->format('Y-m-d\TH:i:sP') : now()->format('Y-m-d\TH:i:sP');
 
             // ------------------------------------------------------------------
             // Tomador
@@ -99,6 +110,9 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
             if ($servico === null) {
                 return null;
             }
+            if ($rtc) {
+                $servico = app(NfseRtcTaxAdapter::class)->service($servico, $fiscalDocument->items->first()->fiscal_snapshot['metadata']['rtc_nfse']);
+            }
 
             // ------------------------------------------------------------------
             // Payload raiz
@@ -125,7 +139,9 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
             ];
 
             // Data de competência
-            if ($fiscalDocument->movement_at && ! $fiscalDocument->movement_at->isSameDay($fiscalDocument->issued_at)) {
+            if ($rtc) {
+                $payload['data_competencia'] = $fiscalDocument->competence_at->format('Y-m-d\TH:i:sP');
+            } elseif ($fiscalDocument->movement_at && ! $fiscalDocument->movement_at->isSameDay($fiscalDocument->issued_at)) {
                 $payload['data_competencia'] = $fiscalDocument->movement_at->format('Y-m-d\TH:i:sP');
             }
 
@@ -193,6 +209,10 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
             $this->setSuccess();
 
             return $payload;
+        } catch (ValidationException $e) {
+            $this->setError(collect($e->errors())->flatten()->first() ?: $e->getMessage(), $e->errors());
+
+            return null;
         } catch (\Exception $e) {
             $msgErro = 'Erro ao montar payload NFS-e nacional: '.$e->getMessage();
             $this->setError($msgErro);

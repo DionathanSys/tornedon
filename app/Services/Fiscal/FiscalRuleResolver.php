@@ -29,7 +29,7 @@ class FiscalRuleResolver
 
     public function resolveRtc(FiscalContextDTO $context, FiscalProfile $profile, ?FiscalResolutionData $data = null): ?FiscalRule
     {
-        if ($context->documentType !== 'nfe' || (int) $profile->company_id !== $context->companyId) {
+        if (! in_array($context->documentType, ['nfe', 'nfse'], true) || (int) $profile->company_id !== $context->companyId) {
             return null;
         }
         $period = $data ? $data->period : app(FiscalRegimeResolver::class)->resolve($profile->company, $context->issuedAt);
@@ -51,17 +51,23 @@ class FiscalRuleResolver
         $parameters = [
             'rule_id' => $rule->id,
             'source' => $source->value,
-            'cfop' => $this->resolveCfopAction->execute($rule->cfop, $context),
+            'cfop' => $context->documentType === 'nfe' ? $this->resolveCfopAction->execute($rule->cfop, $context) : null,
             'base_policy' => $rule->rtc_base_policy,
             'donation_indicator' => $rule->indicador_doacao_ibs_cbs,
             'cst' => $rule->cst_ibs_cbs,
             'classification' => $rule->classificacao_tributaria_ibs_cbs,
             'indicators' => app(IbsCbsCatalog::class)->entries()[$rule->classificacao_tributaria_ibs_cbs],
         ];
+        if ($context->documentType === 'nfse') {
+            $parameters += ['operation_code' => $rule->nfse_operation_code, 'personal_use' => $rule->nfse_personal_use];
+        }
         if ($source === IbsCbsSource::NONE) {
             return $parameters + ['rates' => []];
         }
         if ($source === IbsCbsSource::ORIGINAL) {
+            if ($context->documentType === 'nfse') {
+                throw ValidationException::withMessages(['origin' => 'Referências/ajustes NFS-e exigem contrato próprio; não reutilizar origem NF-e.']);
+            }
             $original = data_get($originItem?->tax_data, 'imposto.ibs_cbs');
             $originalMemory = data_get($originItem?->fiscal_snapshot, 'metadata.rtc');
             if ((! is_array($original) && ! is_array($originalMemory)) || (int) $originItem?->fiscalDocument?->company_id !== $context->companyId) {
@@ -84,8 +90,8 @@ class FiscalRuleResolver
                 && (! $rate->valid_until || $rate->valid_until->gte($context->issuedAt->copy()->startOfDay())))
             : ($categoryId ? app(FiscalEffectiveRateResolver::class)->resolve($profile->company, $categoryId, $context->issuedAt) : null);
         $category = $data ? $data->categories->get($categoryId) : $rate?->category;
-        if (! $rate || ! $category?->is_active || $category->item_type !== 'product') {
-            throw ValidationException::withMessages(['category' => 'Informe um enquadramento de produto ativo com alíquotas vigentes na data da NF-e.']);
+        if (! $rate || ! $category?->is_active || $category->item_type !== ($context->documentType === 'nfse' ? 'service' : 'product')) {
+            throw ValidationException::withMessages(['category' => 'Informe enquadramento ativo do tipo correto com alíquotas vigentes na data fiscal.']);
         }
 
         return $parameters + [
@@ -97,16 +103,18 @@ class FiscalRuleResolver
 
     private function select(FiscalContextDTO $context, FiscalProfile $profile, ?FiscalRegimePeriod $period = null, ?FiscalResolutionData $data = null): ?FiscalRule
     {
-        if ($context->operationNature === null || (int) $profile->company_id !== $context->companyId) {
+        if (($context->documentType === 'nfe' && $context->operationNature === null) || (int) $profile->company_id !== $context->companyId) {
             return null;
         }
 
         // 1. Carregar todas as regras ativas da empresa para a nature + regime
         $rules = $data ? $data->rules->filter(fn ($rule) => $rule->fiscal_profile_id === $profile->id
+            && $rule->document_type === $context->documentType
             && $rule->operation_nature?->value === $context->operationNature
             && $rule->tax_regime === $period->tax_regime
             && in_array($rule->ibs_cbs_source, ['original', 'none', ...($period->ibs_cbs_regime === IbsCbsRegime::REGULAR ? ['regular', 'specific'] : ['category'])], true))
             : FiscalRule::where('company_id', $context->companyId)
+                ->where('document_type', $context->documentType)
                 ->when($period, fn ($query) => $query->where('fiscal_profile_id', $profile->id)
                     ->whereIn('ibs_cbs_source', [IbsCbsSource::ORIGINAL->value, IbsCbsSource::NONE->value,
                         ...($period->ibs_cbs_regime === IbsCbsRegime::REGULAR
@@ -128,6 +136,9 @@ class FiscalRuleResolver
         $candidates = $rules->filter(function (FiscalRule $rule) use ($context, $now, $period) {
 
             if ($period && $context->ibsCbsClassification !== null && $rule->classificacao_tributaria_ibs_cbs !== $context->ibsCbsClassification) {
+                return false;
+            }
+            if ($rule->service_id !== null && $rule->service_id !== $context->serviceId) {
                 return false;
             }
 
@@ -193,6 +204,9 @@ class FiscalRuleResolver
         // 3. Pontuar cada regra
         $scored = $candidates->map(function (FiscalRule $rule) {
             $score = 0;
+            if ($rule->service_id !== null) {
+                $score += 32;
+            }
             if ($rule->ncm_prefix !== null) {
                 $score += 8 + strlen($rule->ncm_prefix);
             }

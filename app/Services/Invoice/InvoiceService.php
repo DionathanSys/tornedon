@@ -15,6 +15,7 @@ use App\Models\Service as ServiceModel;
 use App\Models\ServiceOrderItem;
 use App\Services\Fiscal\Actions\PersistFiscalSnapshotAction;
 use App\Services\Fiscal\Actions\ResolveFiscalContextAction;
+use App\Services\Fiscal\NfseFiscalComposition;
 use App\Services\FiscalDocument\FiscalDocumentService;
 use App\Services\FiscalDocumentItem\FiscalDocumentItemService;
 use App\Services\Invoice\Actions\CreateInvoiceAction;
@@ -28,6 +29,7 @@ use App\Support\Fiscal\FiscalItemAmounts;
 use App\Support\Fiscal\NfsePrintSettings;
 use App\Traits\HandlesServiceResponse;
 use App\Traits\RunsFinancialTransactions;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -398,6 +400,14 @@ class InvoiceService
                     $invoice, $fiscalData['issued_at'] ?? $invoice->invoice_date,
                     isset($fiscalData['nfse_model']) ? (string) $fiscalData['nfse_model'] : null,
                 );
+                if ($documentType === DocumentModel::NFSE->value && isset($serviceCompatibility['service_provided_at'])) {
+                    foreach (['service_provided_at', 'competence_at'] as $field) {
+                        if (isset($fiscalData[$field]) && Carbon::parse($fiscalData[$field])->toDateString() !== $serviceCompatibility[$field]) {
+                            throw ValidationException::withMessages([$field => 'A data fiscal da nota deve corresponder às OS de origem.']);
+                        }
+                        $fiscalData[$field] = $serviceCompatibility[$field];
+                    }
+                }
 
                 // ------------------------------------------------------------------
                 // 1. Criar cabeçalho do Documento Fiscal via FiscalDocumentService
@@ -857,6 +867,13 @@ class InvoiceService
             : max(0, round($totalGrossValue - $totalDiscount, 2));
 
         $discountAmount = $allowUnconditionalDiscount ? $totalDiscount : 0.0;
+        if ($fiscalDocument->issued_at?->toDateString() >= '2027-01-01') {
+            $amounts = app(NfseFiscalComposition::class)->invoice($invoice);
+            $totalValue = $allowUnconditionalDiscount ? $amounts['gross'] : $amounts['net'];
+            $discountAmount = $allowUnconditionalDiscount ? $amounts['discount'] : '0.00';
+            $issRate = $compatibility['signature']['iss_rate'];
+            $issExigibility = $compatibility['signature']['iss_exigibility'];
+        }
 
         $orderNumbers = $sourceItems
             ->map(fn (array $row): string => (string) ($row['service_order']->number ?? $row['service_order']->id))

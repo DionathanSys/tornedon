@@ -9,7 +9,7 @@ final class FiscalTaxCalculator
     public function calculate(array $bases, array $rates, array $groups): array
     {
         $result = [];
-        foreach (['ibs', 'ibs_state', 'ibs_city', 'cbs'] as $group) {
+        foreach (['ibs', 'ibs_state', 'ibs_city', 'cbs', ...(in_array('iss', $groups, true) ? ['iss'] : [])] as $group) {
             if (! in_array($group, $groups, true)) {
                 $result[$group] = ['status' => 'not_applicable', 'base' => null, 'rate' => null, 'amount' => null];
 

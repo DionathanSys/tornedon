@@ -10,6 +10,7 @@ use App\Models\NfseSequence;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\IntegranotasRateLimiter;
 use App\Services\Fiscal\NfseConfigService;
+use App\Services\Fiscal\NfseRtcDocumentService;
 use App\Services\FiscalDocument\Resolvers\NfseEmissionCityResolver;
 use App\Services\Invoice\InvoiceServiceCompatibilityService;
 use App\Traits\HandlesActionResponse;
@@ -75,6 +76,7 @@ class SendNfseAction
 
             try {
                 app(InvoiceServiceCompatibilityService::class)->ensureForDocument($fiscalDocument);
+                app(NfseRtcDocumentService::class)->ensureReady($fiscalDocument);
             } catch (ValidationException $exception) {
                 $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
 
@@ -125,7 +127,7 @@ class SendNfseAction
             );
 
             // IPM de Pinhalzinho mantém o layout municipal v1 com servico.itens[].
-            if (app(NfseEmissionCityResolver::class)->resolve($fiscalDocument) === NfseConfigService::PINHALZINHO_SC_IBGE_CODE) {
+            if ($fiscalDocument->nfse_model === 'municipal' && app(NfseEmissionCityResolver::class)->resolve($fiscalDocument) === NfseConfigService::PINHALZINHO_SC_IBGE_CODE) {
                 $sdkParams['version'] = NfseConfigService::API_VERSION_V1;
             }
 

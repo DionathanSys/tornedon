@@ -11,6 +11,7 @@ use App\Models\NfseSequence;
 use App\Services\AccountReceivable\AccountReceivableGenerationService;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\NfeConfigService;
+use App\Services\Fiscal\NfseRtcResultComparison;
 use App\Services\FiscalDocument\Actions\ProcessAuthorizedNfeStockMovementsAction;
 use App\Services\FiscalDocument\Actions\ProcessAuthorizedPurchaseReturnAction;
 use App\Services\FiscalDocument\Actions\ReversePurchaseReturnFinancialImpactAction;
@@ -184,6 +185,13 @@ class NfeWebhookController extends Controller
 
         $doc->update($updates);
         $doc->refresh();
+        if ($isNfse && $status === 'autorizado') {
+            try {
+                app(NfseRtcResultComparison::class)->record($doc, $payload['xml'] ?? null);
+            } catch (\Throwable $exception) {
+                Log::warning('Conferência RTC NFS-e pendente no webhook', ['document_id' => $doc->id, 'error' => $exception->getMessage()]);
+            }
+        }
 
         if ($status === 'cancelado' && $doc->isPurchaseReturn()) {
             $stockResult = app(ReversePurchaseReturnStockAction::class)->execute(

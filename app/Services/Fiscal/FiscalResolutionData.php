@@ -39,7 +39,8 @@ final class FiscalResolutionData
         $company = $document->company;
         $this->recipientAddress = $document->customer?->resolveAddressForCompany($company->id);
         $this->profile = FiscalProfile::whereBelongsTo($company)->where('is_active', true)->first();
-        $this->period = app(FiscalRegimeResolver::class)->resolve($company, $document->issued_at);
+        $fiscalDate = $document->isNfse() ? ($document->service_provided_at ?? $document->issued_at) : $document->issued_at;
+        $this->period = app(FiscalRegimeResolver::class)->resolve($company, $fiscalDate);
         $this->rules = FiscalRule::whereBelongsTo($company)->where('is_active', true)->get();
         $this->categories = FiscalRevenueCategory::whereBelongsTo($company)->get()->keyBy('id');
         $this->rates = $this->period?->rates()->whereBelongsTo($company)->get() ?? collect();

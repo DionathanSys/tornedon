@@ -2,16 +2,15 @@
 
 namespace App\Services\Invoice;
 
-use App\Enum\Tax\IbsCbsRegime;
-use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalDocument;
+use App\Models\FiscalDocumentItem;
 use App\Models\Invoice;
 use App\Models\Service;
 use App\Models\ServiceOrder;
+use App\Services\Fiscal\FiscalDecimal;
 use App\Services\Fiscal\FiscalResolutionData;
-use App\Services\Fiscal\FiscalRevenueCategoryResolver;
-use App\Services\Fiscal\IbsCbsCatalog;
 use App\Services\Fiscal\NfseConfigService;
+use App\Services\Fiscal\NfseRtcParameters;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Validation\ValidationException;
@@ -29,6 +28,7 @@ final class InvoiceServiceCompatibilityService
         'ibs_rate' => 'alíquota IBS SN', 'ibs_state_rate' => 'alíquota IBS UF', 'ibs_city_rate' => 'alíquota IBS municipal',
         'cbs_rate' => 'alíquota CBS', 'treatment' => 'tratamento IBS/CBS',
         'category_iss_rate' => 'percentual ISS do enquadramento',
+        'service_provided_at' => 'data da prestação', 'competence_at' => 'competência', 'nfse_policy' => 'política de bases/deslocamento NFS-e',
     ];
 
     public function ensureCompatible(Invoice $invoice, DateTimeInterface|string|null $date = null, ?string $nfseModel = null): array
@@ -40,10 +40,34 @@ final class InvoiceServiceCompatibilityService
         if ($orders->isEmpty()) {
             return [];
         }
+        foreach ($orders as $order) {
+            if ((int) $order->company_id !== (int) $invoice->company_id || (int) $order->customer_id !== (int) $invoice->customer_id) {
+                throw ValidationException::withMessages(['services' => 'Há uma OS vinculada de outra empresa ou cliente. Corrija o vínculo da fatura.']);
+            }
+        }
         $day = CarbonImmutable::parse($date ?? $invoice->invoice_date ?? today());
-        $rtc = $day->toDateString() >= '2027-01-01';
+        $rtc = $day->toDateString() >= '2027-01-01' || $orders->contains(fn ($order) => $order->service_provided_at?->toDateString() >= '2027-01-01');
+        $provided = $orders->first()->service_provided_at;
+        $competence = $orders->first()->competence_at;
+        if ($rtc) {
+            $dateErrors = [];
+            foreach ($orders as $order) {
+                if (! $order->service_provided_at || ! $order->competence_at) {
+                    $dateErrors['services.'.$order->id][] = 'OS '.$order->number.': informe data fiscal da prestação e competência na origem; não inferir da emissão/encerramento.';
+                } elseif ($order->service_provided_at->toDateString() < '2027-01-01' || $order->service_provided_at->toDateString() > '2032-12-31'
+                    || ! $order->service_provided_at->isSameDay($order->competence_at) || $order->service_provided_at->toDateString() > $day->toDateString()) {
+                    $dateErrors['services.'.$order->id][] = 'OS '.$order->number.': datas fora do serviço ordinário RTC 2027–2032 (prestação/competência iguais, não posteriores à emissão). Revise o tratamento histórico/especial.';
+                } elseif (! $provided?->isSameDay($order->service_provided_at)) {
+                    $dateErrors['services.'.$order->id][] = 'OS '.$order->number.': data da prestação difere da primeira OS. Separe as OS em faturas distintas para uma única competência por NFS-e.';
+                }
+            }
+            if ($dateErrors !== []) {
+                throw ValidationException::withMessages($dateErrors);
+            }
+        }
         $model = $nfseModel ?? app(NfseConfigService::class)->resolveNfseModeloPadrao((int) $invoice->company_id)->value;
-        $probe = new FiscalDocument(['company_id' => $invoice->company_id, 'document_type' => 'nfse', 'issued_at' => $day]);
+        $probe = new FiscalDocument(['company_id' => $invoice->company_id, 'customer_id' => $invoice->customer_id,
+            'document_type' => 'nfse', 'issued_at' => $day, 'service_provided_at' => $rtc ? $provided : null, 'competence_at' => $rtc ? $competence : null]);
         $probe->setRelation('company', $invoice->company()->firstOrFail());
         $items = $orders->flatMap(fn ($order) => $order->items)->values();
         $data = new FiscalResolutionData($probe, $items);
@@ -65,6 +89,10 @@ final class InvoiceServiceCompatibilityService
                         throw ValidationException::withMessages(['service' => 'Cadastro de serviço ausente, inativo ou de outra empresa.']);
                     }
                     $parameters = $this->parameters($order, $service, $data, $rtc, $rtc || $distinct > 1);
+                    if ($rtc && ($parameters['signature']['nfse_policy']['nfse']['travel'] ?? null) !== 'service'
+                        && FiscalDecimal::money((string) ($order->travel_value ?? '0')) !== '0.00') {
+                        throw ValidationException::withMessages(['travel' => 'Deslocamento comercial exige tratamento fiscal explícito na regra; não omitir da NFS-e.']);
+                    }
                     if ($model === 'municipal' && (string) ($probe->company->address['city_code'] ?? '') === NfseConfigService::PINHALZINHO_SC_IBGE_CODE
                         && ($parameters['signature']['service_city_code'] ?? NfseConfigService::PINHALZINHO_SC_IBGE_CODE) !== NfseConfigService::PINHALZINHO_SC_IBGE_CODE) {
                         throw ValidationException::withMessages(['service_city_code' => 'O contrato IPM atual não suporta substituir o município da prestação.']);
@@ -105,6 +133,7 @@ final class InvoiceServiceCompatibilityService
         }
 
         return ['version' => 1, 'date' => $day->toDateString(), 'nfse_model' => $model,
+            ...($rtc ? ['service_provided_at' => $provided->toDateString(), 'competence_at' => $competence->toDateString()] : []),
             'signature' => $sources[0]['signature'] ?? [], 'sources' => $sources];
     }
 
@@ -159,6 +188,12 @@ final class InvoiceServiceCompatibilityService
         $company = $data->document->company;
         $city = $this->text($order->service_city_code) ?? $this->text($profile?->default_service_city_code) ?? $this->text($company->address['city_code'] ?? null);
         $rate = $service->tax_rate ?? $profile?->getRawOriginal('iss_rate_default');
+        $rtcParameters = null;
+        if ($rtc) {
+            $fiscalItem = new FiscalDocumentItem(['service_id' => $service->id]);
+            $rtcParameters = app(NfseRtcParameters::class)->resolve($fiscalItem, $data);
+            $rate = $rtcParameters['signature']['iss_rate'];
+        }
         $signature = [
             'service_code' => $this->code($this->text($service->municipal_tax_code) ?? $this->text($profile?->default_municipal_tax_code) ?? $this->text($profile?->default_service_code), 6, false),
             'nbs' => $this->code($this->text($service->nbs_code) ?? $this->text($profile?->default_nbs_code), 9, true),
@@ -187,42 +222,11 @@ final class InvoiceServiceCompatibilityService
             if (! preg_match('/^[0-9]{7}$/D', (string) $city)) {
                 throw ValidationException::withMessages(['service_city_code' => 'Informe o código IBGE do município fiscal da prestação na OS ou no Perfil Fiscal/empresa.']);
             }
-            $assignment = app(FiscalRevenueCategoryResolver::class)->resolve($company, $service, null, $data->document->issued_at, $data);
-            $classification = $assignment['classification'];
-            if ($classification === null || ! preg_match('/^[0-9]{6}$/D', (string) $service->ibs_cbs_operation_code) || $service->ibs_cbs_personal_use === null) {
-                throw ValidationException::withMessages(['rtc' => 'Informe cClassTrib, cIndOp e indicador de uso pessoal do serviço. A regra de serviço ainda não fornece padrões verificados.']);
-            }
-            $entry = app(IbsCbsCatalog::class)->entries()[$classification];
-            $period = $data->period;
-            if ($period->tax_regime === TaxRegime::SIMPLES_NACIONAL && $entry['tpRBSN'] === 9) {
-                throw ValidationException::withMessages(['classification' => 'Classificação incompatível com o Simples Nacional.']);
-            }
-            $none = in_array($entry['cst'], ['400', '410'], true);
-            if (! $none && $classification !== '000001') {
-                throw ValidationException::withMessages(['treatment' => 'Tratamento especial sem parâmetros verificáveis para comparar IBS/CBS dos serviços.']);
-            }
-            $category = $assignment['category'];
-            $activity = $this->text($category->simples_activity_code);
-            if ($period->tax_regime === TaxRegime::SIMPLES_NACIONAL && ! $none && ! preg_match('/^[0-9]{1,4}$/D', (string) $activity)) {
-                throw ValidationException::withMessages(['activity_code' => 'Informe o código de atividade SN no enquadramento do serviço.']);
-            }
-            $signature['tax_regime'] = $period->tax_regime->value;
-            $signature += ['rtc_regime' => $period->ibs_cbs_regime->value, 'activity_code' => $activity,
-                'cst' => $entry['cst'], 'classification' => $classification, 'operation_code' => $service->ibs_cbs_operation_code,
-                'personal_use' => $service->ibs_cbs_personal_use, 'treatment' => $none ? 'not_applicable' : 'integral'];
-            $effective = $none ? null : $data->rates->first(fn ($row) => $row->fiscal_revenue_category_id === $category->id
-                && $row->valid_from->toDateString() <= $data->document->issued_at->toDateString()
-                && (! $row->valid_until || $row->valid_until->toDateString() >= $data->document->issued_at->toDateString()));
-            $required = $period->ibs_cbs_regime === IbsCbsRegime::SIMPLES_DAS ? ['ibs_rate', 'cbs_rate'] : ['ibs_state_rate', 'ibs_city_rate', 'cbs_rate'];
-            foreach (['ibs_rate', 'ibs_state_rate', 'ibs_city_rate', 'cbs_rate'] as $field) {
-                $value = ! $none && in_array($field, $required, true) ? $effective?->{$field} : null;
-                if (! $none && in_array($field, $required, true) && $value === null) {
-                    throw ValidationException::withMessages(['rates' => 'Informe '.self::LABELS[$field].' vigente no enquadramento. Ausência não equivale a zero.']);
-                }
-                $signature[$field] = $this->rate($value, $field);
-            }
-            $signature['category_iss_rate'] = $this->rate($effective?->iss_rate, 'category_iss_rate');
-            $origin = ['category_id' => $category->id, 'category_source' => $assignment['source'], 'rate_id' => $effective?->id, 'regime_period_id' => $period->id];
+            $signature['tax_regime'] = $data->period->tax_regime->value;
+            $signature = array_replace($signature, $rtcParameters['signature']);
+            $signature['service_provided_at'] = $order->service_provided_at->toDateString();
+            $signature['competence_at'] = $order->competence_at->toDateString();
+            $origin = $rtcParameters['origin'];
         }
 
         return ['signature' => $signature, 'origin' => $origin];

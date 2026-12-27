@@ -37,9 +37,6 @@ class ResolveFiscalContextAction
             $document->loadMissing(['company', 'customer.address']);
 
             $rtc = $document->issued_at?->toDateString() >= '2027-01-01';
-            if ($rtc && $document->isNfse()) {
-                throw ValidationException::withMessages(['rtc' => 'Cálculo RTC da NFS-e pendente de contrato de regras de serviço, bases e deslocamento. Não utilizar o serviço representativo para inferir os parâmetros das OS.']);
-            }
             $models = collect($items)->map(fn ($item) => $item instanceof FiscalDocumentItem ? $item : $this->toFiscalDocumentItem($item));
             if ($rtc && $document->exists) {
                 $models = $document->items()->with(['originItems.fiscalDocument', 'originItems.destinationLinks.returnDocument'])->orderBy('item_number')->get();
@@ -53,7 +50,9 @@ class ResolveFiscalContextAction
 
             foreach ($models as $fiscalItem) {
                 $fiscalItem->setRelation('fiscalDocument', $document);
-                if ($rtc) {
+                if ($rtc && $document->isNfse()) {
+                    $decision = $this->decisionService->resolveRtcNfseItem($fiscalItem, $data);
+                } elseif ($rtc) {
                     $decision = $this->decisionService->resolveRtcItem($fiscalItem, $data);
                 } elseif ($document->isNfse()) {
                     $context = FiscalContextDTO::fromNfseItem($document, $fiscalItem);

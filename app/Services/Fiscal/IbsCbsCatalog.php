@@ -29,17 +29,17 @@ final class IbsCbsCatalog
         return $options;
     }
 
-    public function sources(?string $code, ?string $nature, ?string $regime): array
+    public function sources(?string $code, ?string $nature, ?string $regime, string $model = 'nfe'): array
     {
         $row = $this->entries()[$code] ?? null;
-        if (! $row || ! $row['nfe'] || $regime === TaxRegime::MEI->value) {
+        if (! $row || ! ($row[$model] ?? false) || $regime === TaxRegime::MEI->value) {
             return [];
         }
         $simples = $regime === TaxRegime::SIMPLES_NACIONAL->value;
         if ($simples && $row['tpRBSN'] === 9) {
             return [];
         }
-        if ($nature === OperationNature::DEVOLUCAO_COMPRA->value) {
+        if ($model === 'nfe' && $nature === OperationNature::DEVOLUCAO_COMPRA->value) {
             $sources = [IbsCbsSource::ORIGINAL];
         } elseif (in_array($row['cst'], ['400', '410'], true)) {
             $sources = [IbsCbsSource::NONE];
@@ -59,16 +59,17 @@ final class IbsCbsCatalog
     public function validate(FiscalRule $rule, ?string $day = null): array
     {
         $code = $rule->classificacao_tributaria_ibs_cbs;
+        $model = $rule->document_type ?? 'nfe';
         $row = $this->entries()[$code] ?? null;
         $from = $day ?? $rule->valid_from?->toDateString();
         $until = $day ?? $rule->valid_until?->toDateString() ?? '9999-12-31';
         if (! $from || $from < '2027-01-01' || $until < $from) {
             throw ValidationException::withMessages(['data.valid_from' => 'Informe uma vigência válida a partir de 01/01/2027.']);
         }
-        if (! $row || ! $row['nfe'] || $row['cst'] !== $rule->cst_ibs_cbs || $from < $row['from'] || $until > $row['until']) {
-            throw ValidationException::withMessages(['data.classificacao_tributaria_ibs_cbs' => 'Confira CST, classificação para NF-e e vigência da regra.']);
+        if (! $row || ! ($row[$model] ?? false) || $row['cst'] !== $rule->cst_ibs_cbs || $from < $row['from'] || $until > $row['until']) {
+            throw ValidationException::withMessages(['data.classificacao_tributaria_ibs_cbs' => 'Confira CST, classificação para '.$model.' e vigência da regra.']);
         }
-        if (! isset($this->sources($code, $rule->operation_nature->value, $rule->tax_regime->value)[$rule->ibs_cbs_source])) {
+        if (! isset($this->sources($code, $rule->operation_nature?->value, $rule->tax_regime->value, $model)[$rule->ibs_cbs_source])) {
             throw ValidationException::withMessages(['data.ibs_cbs_source' => 'Origem incompatível com a classificação ou operação.']);
         }
         foreach (['aliquota_ibs_estadual', 'aliquota_ibs_municipal', 'aliquota_cbs'] as $field) {

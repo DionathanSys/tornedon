@@ -27,6 +27,8 @@ class ServiceOrderValidator
             'equipment_id' => 'nullable|integer|exists:equipments,id',
             'location' => 'nullable|string|max:255',
             'service_city_code' => ['nullable', 'string', 'regex:/^[0-9]{7}$/D'],
+            'service_provided_at' => 'nullable|date',
+            'competence_at' => 'nullable|date',
             'customer_observations' => 'nullable|string',
             'entry_mileage' => 'nullable|integer|min:0|max:4294967295',
             'defects' => 'sometimes|array|max:100',

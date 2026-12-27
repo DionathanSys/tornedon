@@ -99,11 +99,12 @@ class FiscalContextDTO
     public static function fromNfseItem(
         FiscalDocument $document,
         FiscalDocumentItem $item,
+        Address|false|null $recipientAddress = false,
     ): self {
         $company = $document->company;
         $customer = $document->customer;
         $companyAddress = $company->address ?? [];
-        $customerAddress = $customer?->resolveAddressForCompany($document->company_id);
+        $customerAddress = $recipientAddress !== false ? $recipientAddress : $customer?->resolveAddressForCompany($document->company_id);
 
         $service = $item->relationLoaded('service') ? $item->service : ($item->service_id ? Service::where('company_id', $document->company_id)->find($item->service_id) : null);
 
@@ -129,6 +130,7 @@ class FiscalContextDTO
             issExigibility: $service?->iss_exigibility?->value ?? $item->iss_exigibility,
             serviceTaxRate: $service?->tax_rate !== null ? (float) $service->tax_rate : null,
             serviceIssWithheld: $service?->iss_withheld,
+            ibsCbsClassification: $service?->ibs_cbs_classification_code,
         );
     }
 

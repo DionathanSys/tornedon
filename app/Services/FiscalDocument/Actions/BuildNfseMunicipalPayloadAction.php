@@ -3,6 +3,7 @@
 namespace App\Services\FiscalDocument\Actions;
 
 use App\Models\FiscalDocument;
+use App\Services\Fiscal\NfseRtcDocumentService;
 use App\Services\FiscalDocument\Contracts\NfsePayloadBuilder;
 use App\Support\Fiscal\FiscalItemAmounts;
 use App\Traits\HandlesActionResponse;
@@ -30,6 +31,11 @@ class BuildNfseMunicipalPayloadAction implements NfsePayloadBuilder
 
     public function build(FiscalDocument $fiscalDocument): ?array
     {
+        if (NfseRtcDocumentService::applies($fiscalDocument)) {
+            $this->setError('Contrato RTC municipal/IPM não verificado. Não emitir 2027 pelo payload legado.');
+
+            return null;
+        }
         try {
             Log::debug('BuildNfseMunicipalPayloadAction: iniciando montagem de payload', [
                 'fiscal_document_id' => $fiscalDocument->id,

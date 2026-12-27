@@ -11,6 +11,7 @@ use App\Services\AccountReceivable\AccountReceivableGenerationService;
 use App\Services\Audit\AuditRecorder;
 use App\Services\Fiscal\IntegranotasRateLimiter;
 use App\Services\Fiscal\NfseConfigService;
+use App\Services\Fiscal\NfseRtcResultComparison;
 use App\Services\FiscalDocument\FiscalDocumentIssueService;
 use App\Traits\HandlesActionResponse;
 use CloudDfe\SdkPHP\Nfse;
@@ -199,6 +200,13 @@ class ConsultNfseAction
                 app(UpsertFiscalDocumentPayloadAction::class)->execute($fiscalDocument, $payloadUpdates);
             }
             $fiscalDocument->refresh();
+            if (($updates['nfse_status'] ?? null) === NfeStatus::AUTHORIZED->value) {
+                try {
+                    app(NfseRtcResultComparison::class)->record($fiscalDocument, $resp->xml ?? null);
+                } catch (\Throwable $exception) {
+                    Log::warning('Conferência RTC pendente após consulta', ['document_id' => $fiscalDocument->id, 'error' => $exception->getMessage()]);
+                }
+            }
             app(FiscalDocumentIssueService::class)->reconcileAuthorizedConsultation($fiscalDocument);
 
             if (($updates['nfse_status'] ?? null) === NfeStatus::AUTHORIZED->value) {

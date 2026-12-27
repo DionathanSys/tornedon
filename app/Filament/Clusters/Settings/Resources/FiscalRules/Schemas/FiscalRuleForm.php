@@ -14,6 +14,7 @@ use App\Enum\Tax\StateTaxIndicator;
 use App\Enum\Tax\TaxRegime;
 use App\Models\FiscalProfile;
 use App\Models\FiscalRule;
+use App\Models\Service;
 use App\Services\Fiscal\IbsCbsCatalog;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
@@ -64,7 +65,21 @@ class FiscalRuleForm
                                 $set('tax_regime', $profile?->tax_regime?->value ?? $profile?->tax_regime);
                             })
                             ->columnSpan(['md' => 1, 'lg' => 4]),
+                        Select::make('document_type')->label('Modelo fiscal')->options(['nfe' => 'NF-e', 'nfse' => 'NFS-e'])
+                            ->default('nfe')->required()->live()->disabled(fn (?FiscalRule $record) => $record !== null)->dehydrated()
+                            ->afterStateUpdated(function (Set $set, string $state) {
+                                foreach (['operation_nature', 'cfop', 'product_origin', 'is_custom_manufacturing', 'has_st', 'ncm_prefix', 'recipient_type',
+                                    'is_final_consumer', 'cst_icms', 'csosn', 'cst_pis', 'cst_cofins', 'cst_ipi', 'aliquota_icms', 'aliquota_pis', 'aliquota_cofins', 'aliquota_ipi'] as $field) {
+                                    $set($field, null);
+                                }
+                                $set('is_interestadual', $state === 'nfe' ? false : null);
+                                $set('rtc', true);
+                                $set('valid_from', '2027-01-01');
+                                $set('ibs_cbs_source', null);
+                                $set('classificacao_tributaria_ibs_cbs', null);
+                            })->columnSpanFull(),
                         Select::make('operation_nature')
+                            ->visible(fn (Get $get) => ($get('document_type') ?? 'nfe') === 'nfe')
                             ->live()
                             ->label('Natureza da Operação')
                             ->options(OperationNature::toSelectArray())
@@ -97,6 +112,7 @@ class FiscalRuleForm
                     ]),
 
                 Section::make('Critérios de Correspondência')
+                    ->visible(fn (Get $get) => ($get('document_type') ?? 'nfe') === 'nfe')
                     ->description('Preencha apenas o que deve ser obrigatório para a regra. Campos em branco significam "qualquer valor".')
                     ->columnSpanFull()
                     ->columns(['md' => 2, 'lg' => 12])
@@ -157,6 +173,7 @@ class FiscalRuleForm
                     ]),
 
                 Section::make('Resultado Fiscal')
+                    ->visible(fn (Get $get) => ($get('document_type') ?? 'nfe') === 'nfe')
                     ->columnSpanFull()
                     ->columns(['md' => 2, 'lg' => 12])
                     ->schema([
@@ -238,7 +255,7 @@ class FiscalRuleForm
                             ->label('Regra da reforma tributária (2027)')
                             ->default(false)->live()->dehydrated(false)
                             ->afterStateHydrated(fn (Toggle $component, ?FiscalRule $record) => $component->state($record?->ibs_cbs_source !== null))
-                            ->disabled(fn (?FiscalRule $record) => $record !== null)
+                            ->disabled(fn (?FiscalRule $record, Get $get) => $record !== null || $get('document_type') === 'nfse')
                             ->afterStateUpdated(function (Set $set, bool $state) {
                                 $set('ibs_cbs_source', null);
                                 $set('classificacao_tributaria_ibs_cbs', null);
@@ -261,7 +278,7 @@ class FiscalRuleForm
                         Select::make('classificacao_tributaria_ibs_cbs')
                             ->label('Classificação Tributária')
                             ->options(function (Get $get, ?FiscalRule $record) {
-                                $options = app(IbsCbsCatalog::class)->options($get('cst_ibs_cbs'), $get('valid_from') ?: today()->toDateString());
+                                $options = app(IbsCbsCatalog::class)->options($get('cst_ibs_cbs'), $get('valid_from') ?: today()->toDateString(), $get('document_type') ?? 'nfe');
                                 if (! $get('rtc') && $record?->classificacao_tributaria_ibs_cbs && $record->cst_ibs_cbs === $get('cst_ibs_cbs')) {
                                     $options += [$record->classificacao_tributaria_ibs_cbs => $record->classificacao_tributaria_ibs_cbs.' (legado)'];
                                 }
@@ -270,7 +287,7 @@ class FiscalRuleForm
                             })->searchable()->live()->native(false)
                             ->required(fn (Get $get) => $get('rtc') || filled($get('cst_ibs_cbs')))
                             ->afterStateUpdated(fn (Set $set) => $set('ibs_cbs_source', null))
-                            ->helperText('cClassTrib da NF-e conforme o CST e o início da vigência.')
+                            ->helperText('cClassTrib do modelo escolhido conforme CST e início da vigência; catálogo não implica suporte a todos os cálculos.')
                             ->columnSpan(['md' => 1, 'lg' => 4]),
                         Select::make('indicador_doacao_ibs_cbs')
                             ->label('Indicador Doação')
@@ -284,40 +301,65 @@ class FiscalRuleForm
                         Select::make('ibs_cbs_source')
                             ->label('Origem das alíquotas')->visible(fn (Get $get) => $get('rtc'))
                             ->required()->live()->columnSpanFull()
-                            ->options(fn (Get $get) => app(IbsCbsCatalog::class)->sources($get('classificacao_tributaria_ibs_cbs'), $get('operation_nature'), $get('tax_regime')))
+                            ->options(fn (Get $get) => app(IbsCbsCatalog::class)->sources($get('classificacao_tributaria_ibs_cbs'), $get('operation_nature'), $get('tax_regime'), $get('document_type') ?? 'nfe'))
                             ->helperText('Devoluções utilizam a origem. Grupos especiais sem tratamento implementado não ficam disponíveis.'),
                         Textarea::make('rtc_base_policy.basis')
                             ->label('Fundamento das bases (contador)')
                             ->visible(fn (Get $get) => $get('rtc'))
                             ->helperText('Confirme os componentes e exclusões. A base parte do total menos descontos já rateados, mais frete, seguro e despesas do item. Não altera o preço comercial.')
                             ->maxLength(2000)->columnSpanFull(),
+                        Select::make('service_id')->label('Serviço específico (opcional)')->searchable()->nullable()
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')
+                            ->options(fn () => Service::where('company_id', Filament::getTenant()?->id)->orderBy('name')->pluck('name', 'id'))->columnSpanFull(),
+                        TextInput::make('nfse_operation_code')->label('cIndOp padrão da regra NFS-e')->nullable()->maxLength(6)->rule('regex:/^[0-9]{6}$/D')
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->columnSpanFull(),
+                        Select::make('nfse_personal_use')->label('Uso/consumo pessoal padrão da regra NFS-e')->nullable()
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->options(['1' => 'Sim', '0' => 'Não'])
+                            ->formatStateUsing(fn ($state) => $state === null ? null : ($state ? '1' : '0'))
+                            ->dehydrateStateUsing(fn ($state) => filled($state) ? (bool) (int) $state : null)->columnSpanFull(),
+                        Select::make('rtc_base_policy.nfse.adjustments')->label('Ajustes de bases NFS-e')
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->nullable()
+                            ->options(['none' => 'Sem ajustes, deduções, reembolso, repasse ou benefício municipal'])
+                            ->helperText('Tratamentos especiais de ajuste exigem contrato próprio. Não presume ausência por falta de cadastro.')->columnSpanFull(),
+                        Select::make('rtc_base_policy.nfse.travel')->label('Deslocamento na NFS-e')
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->nullable()
+                            ->options(['none' => 'Não há deslocamento nesta operação', 'service' => 'Integra o serviço com o mesmo tratamento, uma vez por OS'])
+                            ->helperText('Informe com o contador. Não altera o valor comercial da OS ou da fatura.')->columnSpanFull(),
+                        Select::make('rtc_base_policy.nfse.bases')->label('Bases NFS-e — operação interna 2027 a 2032')
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->nullable()
+                            ->options(['nt009_2027' => 'NT 009: ISS no líquido; receita SN sem deduzir ISS; base regular deduz ISS'])
+                            ->columnSpanFull(),
+                        Select::make('rtc_base_policy.nfse.authority')->label('Responsabilidade de cálculo na NFS-e nacional')
+                            ->visible(fn (Get $get) => $get('document_type') === 'nfse')->nullable()
+                            ->options(['provider' => 'Autorizador calcula valores finais; percentuais locais manuais são memória de conferência'])
+                            ->helperText('O schema DPS não recebe alíquotas/valores IBS/CBS. SN/misto dependem dos campos ainda não mapeados pelo provedor.')->columnSpanFull(),
                         Select::make('rtc_base_policy.contributions')->label('Transição PIS/Cofins — operação de 2027')
                             ->visible(fn (Get $get) => $get('rtc'))->nullable()
                             ->options(['omit_2027' => 'PIS/Cofins inaplicáveis nesta operação — não enviar grupos legados'])
                             ->helperText('Confirmação manual com o contador. Sem seleção, o cálculo interno permanece, mas a emissão fica pendente.')->columnSpanFull(),
                         Select::make('rtc_base_policy.ipi')->label('Tratamento do IPI')
-                            ->visible(fn (Get $get) => $get('rtc'))->nullable()
+                            ->visible(fn (Get $get) => $get('rtc') && $get('document_type') !== 'nfse')->nullable()
                             ->options(['not_applicable' => 'Inaplicável — não enviar grupo', 'provided' => 'Grupo manual sem destaque, com CST/cEnq informados no item'])
                             ->columnSpanFull(),
                         Select::make('rtc_base_policy.totalization')->label('Totalização fiscal RTC')
-                            ->visible(fn (Get $get) => $get('rtc'))->nullable()
+                            ->visible(fn (Get $get) => $get('rtc') && $get('document_type') !== 'nfse')->nullable()
                             ->options(['commercial' => 'Valor fiscal igual ao comercial (SN / sem tributos regulares por fora)',
                                 'add_regular' => 'Tributos regulares por fora — conferir total fiscal e conciliação comercial'])
                             ->helperText('Não altera preços ou financeiro. Regular por fora com valor positivo em faturas permanece bloqueado até conciliar a parcela faturada.')->columnSpanFull(),
                         Select::make('rtc_base_policy.icms')->label('Tributos a excluir da base ICMS integral')
-                            ->visible(fn (Get $get) => $get('rtc'))->multiple()->default([])
+                            ->visible(fn (Get $get) => $get('rtc') && $get('document_type') !== 'nfse')->multiple()->default([])
                             ->options(['ipi' => 'IPI', 'pis' => 'PIS', 'cofins' => 'COFINS'])
                             ->columnSpanFull(),
                         Select::make('rtc_base_policy.sn')
                             ->label('Tributos a excluir da receita/base SN')
-                            ->visible(fn (Get $get) => $get('rtc'))
+                            ->visible(fn (Get $get) => $get('rtc') && $get('document_type') !== 'nfse')
                             ->multiple()->default([])
                             ->options(['icms' => 'ICMS', 'iss' => 'ISS', 'pis' => 'PIS', 'cofins' => 'COFINS', 'ipi' => 'IPI'])
                             ->helperText('Vazio confirma nenhuma exclusão, mediante o fundamento registrado. Os valores excluídos precisam estar informados no item.')
                             ->columnSpan(['md' => 1, 'lg' => 6]),
                         Select::make('rtc_base_policy.regular')
                             ->label('Tributos a excluir da base regular')
-                            ->visible(fn (Get $get) => $get('rtc'))
+                            ->visible(fn (Get $get) => $get('rtc') && $get('document_type') !== 'nfse')
                             ->multiple()->default([])
                             ->options(['icms' => 'ICMS', 'iss' => 'ISS', 'pis' => 'PIS', 'cofins' => 'COFINS', 'ipi' => 'IPI'])
                             ->columnSpan(['md' => 1, 'lg' => 6]),

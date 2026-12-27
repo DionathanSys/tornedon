@@ -13,6 +13,7 @@ use App\Services\Fiscal\NfeConfigService;
 use App\Services\Fiscal\NfeRtcDocumentService;
 use App\Services\Fiscal\NfeRtcTaxAdapter;
 use App\Services\Fiscal\NfseConfigService;
+use App\Services\Fiscal\NfseRtcDocumentService;
 use App\Services\FiscalDocument\Resolvers\FiscalEmissionScenarioResolver;
 use App\Services\FiscalDocument\Resolvers\NfseEmissionCityResolver;
 use App\Services\FiscalDocument\Resolvers\NfsePayloadBuilderResolver;
@@ -74,6 +75,9 @@ class FiscalEmissionPreflightService
             app(InvoiceServiceCompatibilityService::class)->ensureForDocument($document);
             if (NfeRtcDocumentService::applies($document)) {
                 app(NfeRtcDocumentService::class)->ensureReady($document);
+            }
+            if (NfseRtcDocumentService::applies($document)) {
+                app(NfseRtcDocumentService::class)->ensureReady($document);
             }
         } catch (ValidationException $exception) {
             $this->setError(collect($exception->errors())->flatten()->first() ?: $exception->getMessage(), $exception->errors());
