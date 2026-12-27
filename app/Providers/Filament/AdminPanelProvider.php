@@ -76,10 +76,13 @@ class AdminPanelProvider extends PanelProvider
             ->tenantMiddleware([AuthorizeTenantPanel::class], isPersistent: true)
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
-                fn () => new HtmlString(view('pwa.meta', [
-                    'appName' => config('app.name').' Admin',
-                    'manifest' => 'manifest-admin.webmanifest',
-                ])->render())
+                fn () => new HtmlString(
+                    view('pwa.meta', [
+                        'appName' => config('app.name').' Admin',
+                        'manifest' => 'manifest-admin.webmanifest',
+                    ])->render()
+                    .view('filament.partials.column-manager-modal-styles')->render()
+                )
             )
             ->renderHook(
                 PanelsRenderHook::BODY_END,

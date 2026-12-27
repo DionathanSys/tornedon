@@ -18,7 +18,6 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Notification\NotifyService as notify;
 use App\Services\StockMovement\StockMovementService;
-use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Facades\Filament;
@@ -181,11 +180,9 @@ class StockMovementsTable
             ->persistSortInSession()
             ->persistFiltersInSession()
             ->persistSearchInSession()
-            ->columnManagerColumns(['default' => 1, 'md' => 4])
+            ->columnManagerColumns(4)
             ->columnManagerLayout(ColumnManagerLayout::Modal)
-            ->columnManagerWidth(Width::FiveExtraLarge)
-            ->columnManagerMaxHeight('400px')
-            ->columnManagerTriggerAction(fn (Action $action) => $action->slideOver(false));
+            ->columnManagerWidth(Width::FiveExtraLarge);
     }
 
     public static function resolveRecordUrl(StockMovement $record): ?string
