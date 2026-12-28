@@ -27,23 +27,26 @@
     @php($profile = $this->savedProfile)
 
     <div class="fiscal-settings" x-data="{ activeTab: 'profile' }">
-        <x-filament::section
+        <x-filament::callout
+            color="info"
             heading="Como configurar o perfil fiscal"
             description="Comece pelo perfil da empresa. Depois, configure as vigências de IBS e CBS e os enquadramentos padrões, conforme orientação da contabilidade."
             icon="heroicon-o-information-circle"
         >
-            <div class="fiscal-settings__intro">
-                <div class="fiscal-settings__summary">
-                    <x-filament::badge :color="$profile?->is_active ? 'success' : 'warning'">
-                        {{ $profile?->is_active ? 'Perfil fiscal cadastrado' : 'Perfil fiscal pendente' }}
-                    </x-filament::badge>
-                    @if ($profile?->is_active)
-                        <span class="fiscal-settings__heading">Regime salvo: {{ $profile->tax_regime->description() }}</span>
-                    @endif
+            <x-slot name="footer">
+                <div class="fiscal-settings__intro">
+                    <div class="fiscal-settings__summary">
+                        <x-filament::badge :color="$profile?->is_active ? 'success' : 'warning'">
+                            {{ $profile?->is_active ? 'Perfil fiscal cadastrado' : 'Perfil fiscal pendente' }}
+                        </x-filament::badge>
+                        @if ($profile?->is_active)
+                            <span class="fiscal-settings__heading">Regime salvo: {{ $profile->tax_regime->description() }}</span>
+                        @endif
+                    </div>
+                    <p class="fiscal-settings__copy">Cada aba tem seu próprio botão de salvar. Salvar o perfil fiscal não salva as vigências nem os enquadramentos padrões.</p>
                 </div>
-                <p class="fiscal-settings__copy">Cada aba tem seu próprio botão de salvar. Salvar o perfil fiscal não salva as vigências nem os enquadramentos padrões.</p>
-            </div>
-        </x-filament::section>
+            </x-slot>
+        </x-filament::callout>
 
         <div class="fiscal-settings__tabs">
             <x-filament::tabs label="Etapas da configuração fiscal">
