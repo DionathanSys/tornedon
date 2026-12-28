@@ -36,6 +36,7 @@ final class EditProductAction
                 $data['_min_sale_price'] = $record->product_id
                     ? (new ProductSalePriceService())->getMinSalePriceById($record->product_id)
                     : 0;
+                $data = ItemsForm::hydrateRecordData($data, $record->product_id);
                 $data['description'] = $record->product?->name;
 
                 return $data;
