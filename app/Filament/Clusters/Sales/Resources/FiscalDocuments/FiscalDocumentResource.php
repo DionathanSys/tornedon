@@ -16,11 +16,14 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use UnitEnum;
 
 class FiscalDocumentResource extends Resource
 {
     protected static ?string $model = FiscalDocument::class;
+
+    protected static ?string $recordTitleAttribute = 'document_number';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::DocumentText;
 
@@ -33,6 +36,16 @@ class FiscalDocumentResource extends Resource
     protected static ?string $pluralModelLabel = 'Notas de Saída';
 
     protected static ?int $navigationSort = 5;
+
+    public static function getGloballySearchableAttributes(): array
+    {
+        return ['document_number', 'document_key'];
+    }
+
+    public static function getGlobalSearchResultDetails(Model $record): array
+    {
+        return filled($record->document_key) ? ['Chave de acesso' => $record->document_key] : [];
+    }
 
     public static function form(Schema $schema): Schema
     {

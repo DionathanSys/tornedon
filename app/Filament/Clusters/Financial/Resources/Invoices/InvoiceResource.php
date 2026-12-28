@@ -19,16 +19,20 @@ use App\Filament\Clusters\Financial\Resources\Invoices\Widgets\InvoicesStatsOver
 use App\Filament\RelationManagers\AttachmentsRelationManager;
 use App\Models\Invoice;
 use BackedEnum;
+use Filament\Facades\Filament;
 use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 
 class InvoiceResource extends Resource
 {
     protected static ?string $model = Invoice::class;
+
+    protected static ?string $recordTitleAttribute = 'invoice_number';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::DocumentText;
 
@@ -41,6 +45,12 @@ class InvoiceResource extends Resource
     protected static ?string $pluralModelLabel = 'Faturas';
 
     protected static ?int $navigationSort = 1;
+
+    public static function getGlobalSearchEloquentQuery(): Builder
+    {
+        return parent::getGlobalSearchEloquentQuery()
+            ->where('company_id', Filament::getTenant()->id);
+    }
 
     public static function form(Schema $schema): Schema
     {
