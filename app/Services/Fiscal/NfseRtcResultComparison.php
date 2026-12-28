@@ -9,6 +9,9 @@ final class NfseRtcResultComparison
 {
     public function record(FiscalDocument $document, ?string $xml): void
     {
+        if (! $document->isNfse()) {
+            return;
+        }
         $memory = data_get($document->items()->first()?->fiscal_snapshot, 'metadata.rtc_nfse');
         if (! is_array($memory)) {
             return;
@@ -19,7 +22,8 @@ final class NfseRtcResultComparison
             $result = ['status' => 'pending', 'message' => 'Retorno XML sem dados verificáveis para conferência RTC.'];
         }
         $logs = $document->logs ?? [];
-        $logs['rtc_nfse_comparison'] = $result + ['checked_at' => now()->toIso8601String()];
+        $logs['rtc_nfse_comparison'] = $result + ['comparison_version' => 2, 'scope' => 'local_expectations_only',
+            'checked_at' => now()->toIso8601String()];
         $document->update(['logs' => $logs]);
     }
 
@@ -39,19 +43,35 @@ final class NfseRtcResultComparison
             libxml_clear_errors();
             libxml_use_internal_errors($previous);
         }
-        $info = $root ? ($root->xpath('//*[local-name()="infNFSe"]')[0] ?? null) : null;
-        if (! $info) {
-            return ['status' => 'pending', 'message' => 'Retorno não contém NFS-e nacional verificável.'];
+        $nodes = $root ? $root->xpath('//*[local-name()="infNFSe"]') : [];
+        if (count($nodes) !== 1) {
+            return ['status' => 'pending', 'message' => 'Retorno não contém uma única NFS-e nacional verificável.'];
         }
+        $info = $nodes[0];
         $get = function (string $path) use ($info): ?string {
             $xpath = './'.implode('/', array_map(fn ($name) => '*[local-name()="'.$name.'"]', explode('/', $path)));
-            $value = $info->xpath($xpath)[0] ?? null;
+            $values = $info->xpath($xpath);
 
-            return $value !== null ? trim((string) $value) : null;
+            return count($values) === 1 ? trim((string) $values[0]) : null;
         };
         $issuer = $get('DPS/infDPS/prest/CNPJ');
         if ($issuer === null || $issuer !== preg_replace('/\D/', '', (string) $document->company->document_number)) {
             return ['status' => 'pending', 'message' => 'Emitente do XML ausente ou diferente da empresa da nota.'];
+        }
+        $identity = [];
+        foreach (['DPS/infDPS/nDPS' => $document->rps_number, 'DPS/infDPS/serie' => $document->rps_series] as $path => $value) {
+            $actual = $get($path);
+            $normalize = fn ($number) => is_scalar($number) && preg_match('/^[0-9]+$/D', (string) $number)
+                ? (ltrim((string) $number, '0') ?: '0') : null;
+            $expectedNumber = $normalize($value);
+            $actualNumber = $normalize($actual);
+            $identity[$path] = ['expected' => $value, 'actual' => $actual,
+                'status' => $expectedNumber === null || $actualNumber === null ? 'missing'
+                    : ($expectedNumber === $actualNumber ? 'matched' : 'different')];
+        }
+        if (collect($identity)->contains(fn ($field) => $field['status'] !== 'matched')) {
+            return ['status' => collect($identity)->contains(fn ($field) => $field['status'] === 'different') ? 'different' : 'pending',
+                'identity' => $identity, 'message' => 'Número/série da DPS ausentes ou diferentes do RPS registrado; valores não conferidos.'];
         }
         $expected = ['valores/vBC' => $memory['taxes']['iss']['base'], 'valores/vISSQN' => $memory['taxes']['iss']['amount']];
         if (isset($memory['base_calculation']['bases']['regular'])) {
@@ -70,18 +90,18 @@ final class NfseRtcResultComparison
         $missing = $different = false;
         foreach ($expected as $path => $value) {
             $actual = $get($path);
-            if ($actual === null || ! preg_match('/^[0-9]+(\.[0-9]{1,4})?$/D', $actual)) {
+            $scale = str_contains($path, '/p') ? 4 : 2;
+            if ($actual === null || ! preg_match('/^[0-9]+(\.[0-9]{1,'.$scale.'})?$/D', $actual)) {
                 $missing = true;
                 $status = 'missing';
             } else {
-                $scale = str_contains($path, '/p') ? 4 : 2;
                 $status = bccomp($actual, $value, $scale) === 0 ? 'matched' : 'different';
                 $different = $different || $status === 'different';
             }
             $fields[$path] = ['expected' => $value, 'actual' => $actual, 'status' => $status];
         }
 
-        return ['status' => $different ? 'different' : ($missing || $memory['regime'] === 'regular' ? 'pending' : 'matched'), 'fields' => $fields,
+        return ['status' => $different ? 'different' : ($missing || $memory['regime'] === 'regular' ? 'pending' : 'matched'), 'identity' => $identity, 'fields' => $fields,
             'message' => $memory['regime'] === 'regular' ? 'Bases/ISS conferidos quando presentes; totais regulares exigem confronto completo com XML de homologação.' : 'Conferência da memória local; não altera parâmetros ou valores autorizados.'];
     }
 }

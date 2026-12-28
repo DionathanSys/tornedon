@@ -1,6 +1,6 @@
 # Reforma tributária 2027 — continuidade
 
-Ponto de passagem: fase 10 implementada e testada no escopo local de preparação; próxima etapa: **fase 11 — homologação com provedor, XML e contador**. Fases 04/05/06/07/08: `d0678985`, `d3000424`, `8c8696a2`, `31a808f4`, **`d8b417a8`**. A fase 08 foi commitada na execução anterior, sem push. Esta atualização acompanha o commit conjunto das fases 09 e 10, sem push. Os bloqueios contratuais de transmissão continuam descritos abaixo. Conferir `git status` e `git log` antes de continuar.
+Ponto de passagem: **fase 11 em andamento**, com revisão contratual, matriz de homologação e reforço/testes locais da conferência XML. Execução externa aguarda indicação da empresa/ambiente de homologação e parâmetros confirmados pelo contador. Fases 09/10 commitadas em **`2c67cbb5`**, fase 08 em `d8b417a8`. Esta atualização acompanha o commit da preparação local da fase 11 e do manual operacional; o usuário solicitou o push, incluindo os dois commits fiscais anteriores ainda locais. Conferir `git status`, `git log` e o rastreamento de `origin/main` para confirmar o envio. Os bloqueios contratuais de transmissão continuam descritos abaixo.
 
 ## Objetivo e decisões definitivas do usuário
 
@@ -27,7 +27,7 @@ Ponto de passagem: fase 10 implementada e testada no escopo local de preparaçã
 | 08 | Adequação efetiva da NFS-e/RTC | Regras/cálculo/memória/DPS regular conectados; SN/misto, especiais e municipal aguardam contrato/homologação |
 | 09 | Prontidão fiscal, memória de cálculo e UX | Diagnóstico somente leitura, memória/simulação e recálculo explícito auditado implementados/testados |
 | 10 | Preparação/migração das empresas existentes | Inventário somente leitura, roteiro de preparação manual e implantação documentados/testados; execução operacional não realizada |
-| 11 | Homologação com provedor, XML e contador | **Próxima etapa; depende de ambiente/provedor/contador** |
+| 11 | Homologação com provedor, XML e contador | **Em andamento**: matriz/revisão contratual e validação locais; transmissão/autorização externas aguardam ambiente/provedor/contador |
 
 Não confundir formulários e serviços de resolução disponíveis com emissão de 2027 homologada.
 
@@ -43,6 +43,7 @@ Estimativa indicativa de desenvolvimento: **cerca de 85%**, considerando as entr
 - Fase 06: `8c8696a2` — compatibilidade fiscal das OS no faturamento.
 - Fase 07: `31a808f4` — cálculo RTC integrado ao payload e validação NF-e; enviado para `origin/main` nesta execução.
 - Fase 08: `d8b417a8` — regras/cálculo/memória e adaptação NFS-e nacional, com bloqueios contratuais preservados. Commit criado na execução da fase 09, sem push.
+- Fases 09/10: `2c67cbb5` — prontidão/memória/recálculo explícito e preparação fiscal das empresas; commit conjunto solicitado pelo usuário, sem push.
 
 ## Fluxo do Tornedon que deve ser preservado
 
@@ -282,6 +283,34 @@ php artisan test --filter='FiscalCompanyPreparationTest|FiscalWorkspaceTest|Fisc
 
 Pint aprovado nos três arquivos PHP novos; `git diff --check` aprovado. O roteiro operacional e a preparação de empresas reais ainda precisam ser executados no ambiente da instalação pelo responsável. Nenhuma homologação fiscal foi realizada.
 
+## Fase 11 — preparação e validação locais de 27/12/2026
+
+**Em andamento; nenhuma homologação real realizada.** Matriz detalhada e roteiro de evidências em **`plans/reforma-tributaria-2027-fase-11.md`**.
+
+- Reconsultados manualmente os schemas públicos IntegraNotas NF-e v1 e NFS-e nacional v2, com identificação do conteúdo observado no documento da fase 11. Sem busca/importação de parâmetros de contribuinte. NF-e conserva os grupos SN/totais utilizados; NFS-e continua sem os nomes literais `regApIBSCBSSN`, `cAtvSN`, `gTribSN`, exigindo confirmação do mapeamento/derivação com o provedor. Isso não libera o bloqueio SN/misto nem constitui revisão integral de NT/XSD/tabelas oficiais.
+- Confirmada no schema a correspondência NFS-e `numero` → `nDPS` e `serie` → série RPS. A conferência antes verificava apenas o CNPJ: outro XML do mesmo emitente poderia coincidir numericamente. `NfseRtcResultComparison` agora exige uma única `infNFSe` e número/série DPS compatíveis com o RPS registrado, aceitando zeros à esquerda; ausência/ambiguidade fica pendente e outra DPS/série gera divergência, sem conferir valores de outra nota.
+- Campos monetários com mais de duas casas não são truncados por `bccomp` para aparentar correspondência; percentuais continuam com até quatro casas. Campos ausentes/duplicados não são zero. Conferência registra `comparison_version=2` e `scope=local_expectations_only`; não muda status autorizado, memória, taxas manuais, preço ou financeiro. Registros antigos não são regravados em lote.
+- Matriz cobre NF-e SN/zero/inaplicável, regular avulsa e limite de total por fora na fatura, requisições/OP, frações, devolução, misto bloqueado; NFS-e regular, OS/descontos/deslocamento, SN/misto e municipal/especiais bloqueados; aceite versus autorização, filas/reenvios, efeitos/idempotência, imutabilidade e isolamento.
+- Fixtures XML novas são **sintéticas**, não documentos assinados/autorizados. Comparação de números não valida assinatura digital/XSD/protocolo e não homologa um cenário. Mesmo com bases/ISS regulares correspondentes, a conferência continua pendente para confronto integral dos totais com XML real.
+
+### Validação local da fase 11
+
+**183 testes aprovados, 1.356 asserções**, incluindo NF-e/NFS-e RTC, comparação XML, compatibilidade de serviços, prontidão/recálculo, preparação, filas, consulta/webhook e estoque fiscal. `NfseRtcTest` passou a **34 cenários**, com 13 novos casos de identidade/estrutura/decimais e pendência explícita dos totais regulares.
+
+```sh
+php artisan test --filter='NfseRtcTest|NfeRtcPayloadTest|InvoiceServiceCompatibilityTest|ConsultNfseActionTest|NfeWebhookControllerTest|FiscalWorkspaceTest|QueuedNfeEmissionFlowTest|QueuedNfseEmissionFlowTest|SaleNfeStockFlowTest|FiscalCompanyPreparationTest' --compact
+```
+
+Pint aprovado nos dois arquivos PHP alterados; `git diff --check` aprovado. Nenhuma migration na base operacional, transmissão real ou alteração de configuração operacional foi executada. Testes com SDK/webhook simulados não são autorização externa.
+
+### Continuidade externa pendente
+
+Solicitar identificação da empresa/instalação de homologação, confirmação de `integranotas.ambiente=2` e credenciais já configuradas na instalação (sem tokens no chat), mais parâmetros/cenários confirmados pelo contador. Para SN/misto NFS-e e NF-e mista, obter resposta técnica e exemplos verificáveis do provedor antes de alterar os adaptadores. Capturar payload efetivo, resposta/consulta/webhook, protocolo, XML e documento auxiliar por cenário; conferir com o contador e registrar resultado real na matriz. Revisão integral das normas/XSD e concorrência no banco-alvo continuam pendentes.
+
+### Manual operacional entregue
+
+**`manual-reforma-tributaria-2027.pdf`**, 14 páginas A4, com fonte editável em **`docs/manual-reforma-tributaria-2027.md`**. Explica configuração da integração, regimes/vigências, enquadramentos/percentuais, padrões/exceções, regras NF-e/NFS-e, faturamento, memória/recálculo, possibilidades/limites, exemplos, responsabilidades e homologação. Distingue obrigações fiscais a confirmar com o contador das funcionalidades implementadas e registra os bloqueios atuais. PDF verificado por extração de texto, integridade, marcadores/links e revisão visual. A fonte foi incluída explicitamente no Git, pois `/docs/*` é ignorado pela configuração existente.
+
 ## Pendências e riscos para não perder no próximo chat
 
 - Ler `plans/reforma-tributaria-2027-fase-00.md`: matriz dos contratos, fontes, exemplos e pendências fiscais/provedor. Detalhes da fase 04: `plans/reforma-tributaria-2027-fase-04.md`.
@@ -310,4 +339,4 @@ Durante a fase 07, outros commits avançaram o HEAD até `eb8e67a1` (UI de colun
 
 Na fase 08, o commit alheio `cbb877ed` (grade do gerenciador de colunas) avançou o HEAD após o push de `31a808f4`; foi preservado. Não confundir o commit fiscal enviado com essas alterações concorrentes de interface.
 
-O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é histórico. Para continuar, seguir a **fase 11 — homologação com provedor, XML e contador**, a partir da matriz/contratos da fase 00 e limites das fases 07/08. Confirmar ambiente/empresa de homologação e parâmetros manuais do contador antes de transmitir; confrontar payload e XML efetivos, especialmente os campos SN/mistos ainda sem contrato verificado. Não marcar testes simulados como autorização/homologação, nem substituir campos ausentes por zeros ou chaves inventadas. O roteiro operacional da fase 10 ainda não foi aplicado a empresas reais. Preservar histórico, preços, financeiro e isolamento por empresa. Atualizar este status com evidências reais.
+O prompt `plans/reforma-tributaria-2027-prompt-fase-05.md` é histórico. Para continuar a **fase 11**, usar `plans/reforma-tributaria-2027-fase-11.md`, a matriz/contratos da fase 00 e os limites das fases 07/08. A preparação local já foi executada; a próxima ação depende da indicação da empresa/instalação de homologação e dos parâmetros manuais do contador. Confrontar payload e XML efetivos, especialmente os campos SN/mistos ainda sem contrato verificado. Não marcar testes simulados como autorização/homologação, nem substituir campos ausentes por zeros ou chaves inventadas. O roteiro operacional da fase 10 ainda não foi aplicado a empresas reais. Preservar histórico, preços, financeiro e isolamento por empresa. Atualizar este status com evidências reais.

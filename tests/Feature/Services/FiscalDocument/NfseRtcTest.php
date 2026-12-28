@@ -245,7 +245,7 @@ class NfseRtcTest extends TestCase
         $item = $this->item($document);
         $memory = $this->calculate($document);
         $document->update(['authorized_at' => now(), 'nfse_status' => 'authorized']);
-        $xml = '<NFSe><infNFSe><DPS><infDPS><prest><CNPJ>12345678000199</CNPJ></prest></infDPS></DPS><valores><vBC>90.00</vBC><vISSQN>4.50</vISSQN></valores><IBSCBS><valores><vReceitaBrutaSN>90.00</vReceitaBrutaSN></valores><totCIBS><gTribSN><pIBSSN>0.10</pIBSSN><vIBSSN>0.09</vIBSSN><pCBSSN>1.00</pCBSSN><vCBSSN>0.90</vCBSSN></gTribSN></totCIBS></IBSCBS></infNFSe></NFSe>';
+        $xml = $this->comparisonXml();
         $comparison = app(NfseRtcResultComparison::class);
         $comparison->record($document, base64_encode($xml));
         $this->assertSame('matched', $document->fresh()->logs['rtc_nfse_comparison']['status']);
@@ -256,6 +256,86 @@ class NfseRtcTest extends TestCase
         $this->assertSame($memory, $item->fresh()->fiscal_snapshot['metadata']['rtc_nfse']);
         $this->assertSame('1.0000', $this->rate->fresh()->cbs_rate);
         $this->assertSame('authorized', $document->fresh()->nfse_status->value);
+    }
+
+    /** Synthetic parser fixture, not a signed or homologated fiscal document. */
+    private function comparisonXml(): string
+    {
+        return '<NFSe><infNFSe><DPS><infDPS><serie>1</serie><nDPS>1</nDPS><prest><CNPJ>12345678000199</CNPJ></prest></infDPS></DPS><valores><vBC>90.00</vBC><vISSQN>4.50</vISSQN></valores><IBSCBS><valores><vReceitaBrutaSN>90.00</vReceitaBrutaSN></valores><totCIBS><gTribSN><pIBSSN>0.10</pIBSSN><vIBSSN>0.09</vIBSSN><pCBSSN>1.00</pCBSSN><vCBSSN>0.90</vCBSSN></gTribSN></totCIBS></IBSCBS></infNFSe></NFSe>';
+    }
+
+    public static function comparisonEvidenceCases(): array
+    {
+        return [
+            'namespace and numeric padding' => ['namespace', 'matched'],
+            'missing DPS number' => ['missing_number', 'pending'],
+            'another DPS of the same issuer' => ['another_number', 'different'],
+            'another series' => ['another_series', 'different'],
+            'unknown local RPS' => ['unknown_rps', 'pending'],
+            'another issuer' => ['another_issuer', 'pending'],
+            'multiple notes' => ['multiple_notes', 'pending'],
+            'ambiguous DPS number' => ['duplicate_number', 'pending'],
+            'missing amount is not zero' => ['missing_amount', 'pending'],
+            'money exceeds XML precision' => ['invalid_precision', 'pending'],
+            'invalid base64' => ['invalid_base64', 'pending'],
+            'DOCTYPE is not comparison evidence' => ['doctype', 'pending'],
+        ];
+    }
+
+    #[DataProvider('comparisonEvidenceCases')]
+    public function test_xml_comparison_requires_unambiguous_document_identity_and_valid_decimal_fields(string $case, string $status): void
+    {
+        $document = $this->document();
+        $item = $this->item($document);
+        $memory = $this->calculate($document);
+        $document->update(['authorized_at' => now(), 'nfse_status' => 'authorized', 'logs' => ['existing' => 'preserved']]);
+        if ($case === 'unknown_rps') {
+            $document->update(['rps_number' => null]);
+        }
+        $xml = $this->comparisonXml();
+        $xml = match ($case) {
+            'namespace' => str_replace(['<NFSe>', '<nDPS>1</nDPS>', '<serie>1</serie>'],
+                ['<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">', '<nDPS>0001</nDPS>', '<serie>00001</serie>'], $xml),
+            'missing_number' => str_replace('<nDPS>1</nDPS>', '', $xml),
+            'another_number' => str_replace('<nDPS>1</nDPS>', '<nDPS>2</nDPS>', $xml),
+            'another_series' => str_replace('<serie>1</serie>', '<serie>2</serie>', $xml),
+            'another_issuer' => str_replace('12345678000199', '12345678000299', $xml),
+            'multiple_notes' => '<batch>'.$xml.$xml.'</batch>',
+            'duplicate_number' => str_replace('<nDPS>1</nDPS>', '<nDPS>1</nDPS><nDPS>2</nDPS>', $xml),
+            'missing_amount' => str_replace('<vIBSSN>0.09</vIBSSN>', '', $xml),
+            'invalid_precision' => str_replace('<vISSQN>4.50</vISSQN>', '<vISSQN>4.509</vISSQN>', $xml),
+            'invalid_base64' => '@not-base64@',
+            'doctype' => '<!DOCTYPE NFSe [<!ENTITY amount "4.50">]>'.$xml,
+            default => $xml,
+        };
+        app(NfseRtcResultComparison::class)->record($document, $xml);
+        $report = $document->fresh()->logs['rtc_nfse_comparison'];
+        $this->assertSame($status, $report['status']);
+        $this->assertSame(2, $report['comparison_version']);
+        $this->assertSame('local_expectations_only', $report['scope']);
+        $this->assertSame('preserved', $document->fresh()->logs['existing']);
+        $this->assertSame($memory, $item->fresh()->fiscal_snapshot['metadata']['rtc_nfse']);
+        $this->assertSame('authorized', $document->fresh()->nfse_status->value);
+        $this->assertSame('1.0000', $this->rate->fresh()->cbs_rate);
+        $this->assertDatabaseCount('nfse_sequences', 0);
+        $this->assertDatabaseCount('account_receivables', 0);
+    }
+
+    public function test_matching_regular_bases_and_iss_do_not_certify_unverified_provider_totals(): void
+    {
+        $this->regular();
+        $document = $this->document();
+        $item = $this->item($document);
+        $memory = $this->calculate($document);
+        $document->update(['authorized_at' => now(), 'nfse_status' => 'authorized']);
+        $xml = str_replace('<vReceitaBrutaSN>90.00</vReceitaBrutaSN>', '<vBC>85.50</vBC>', $this->comparisonXml());
+        app(NfseRtcResultComparison::class)->record($document, $xml);
+        $report = $document->fresh()->logs['rtc_nfse_comparison'];
+        $this->assertSame('pending', $report['status']);
+        $this->assertSame('matched', $report['fields']['IBSCBS/valores/vBC']['status']);
+        $this->assertSame('matched', $report['fields']['valores/vISSQN']['status']);
+        $this->assertStringContainsString('totais regulares exigem confronto completo', $report['message']);
+        $this->assertSame($memory, $item->fresh()->fiscal_snapshot['metadata']['rtc_nfse']);
     }
 
     public function test_nfse_rule_screen_saves_service_defaults_without_fabricating_cfop_or_product_criteria(): void
