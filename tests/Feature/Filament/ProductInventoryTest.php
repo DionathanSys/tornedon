@@ -4,6 +4,7 @@ namespace Tests\Feature\Filament;
 
 use App\Filament\Clusters\Inventory\Resources\Products\Pages\CreateProduct;
 use App\Filament\Clusters\Inventory\Resources\Products\Pages\EditProduct;
+use App\Filament\Clusters\Inventory\Resources\Products\ProductResource;
 use App\Filament\Clusters\Inventory\Resources\Products\RelationManagers\InventoryHistoryRelationManager;
 use App\Filament\Clusters\Inventory\Resources\Products\RelationManagers\ReservationsRelationManager;
 use App\Filament\Clusters\Inventory\Resources\Products\RelationManagers\StockMovementsRelationManager;
@@ -42,6 +43,29 @@ class ProductInventoryTest extends TestCase
         $this->stock = ProductStock::create(['product_id' => $this->product->id, 'company_id' => $company->id,
             'quantity_total' => 10, 'quantity_reserved' => 0, 'quantity_minimum' => 0, 'average_cost' => 5,
             'last_cost' => 5, 'is_active' => true, 'allow_negative' => false]);
+    }
+
+    public function test_global_search_finds_products_by_code_name_and_description_only_in_current_company(): void
+    {
+        $this->product->update(['description' => 'Componente galvanizado']);
+
+        $otherCompany = Company::create(['name' => 'Outra empresa', 'document_number' => '98765432000198',
+            'address' => ['city' => 'São Paulo', 'state' => 'SP'], 'is_active' => true, 'created_by' => $this->product->created_by]);
+        $otherProduct = $this->product->replicate();
+        $otherProduct->company_id = $otherCompany->id;
+        $otherProduct->saveQuietly();
+
+        $this->assertTrue(ProductResource::canGloballySearch());
+
+        foreach (['TEST-INV', 'Produto teste', 'galvanizado'] as $search) {
+            $results = ProductResource::getGlobalSearchResults($search);
+
+            $this->assertCount(1, $results);
+            $result = $results->first();
+            $this->assertSame('Produto teste', $result->title);
+            $this->assertSame(['Código' => 'TEST-INV'], $result->details);
+            $this->assertSame(ProductResource::getUrl('edit', ['record' => $this->product]), $result->url);
+        }
     }
 
     public function test_product_renders_inventory_and_saves_negative_configuration(): void
