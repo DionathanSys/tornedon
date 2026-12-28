@@ -29,7 +29,7 @@ class ReceiptItemsForm
 {
     public static function section(): Section
     {
-        return Section::make('Produtos recebidos')->icon('heroicon-o-cube')->columnSpanFull()->compact()
+        return Section::make('Itens da ordem de compra')->icon('heroicon-o-cube')->columnSpanFull()->compact()
             ->visible(fn (?PurchaseReceipt $record) => ! $record || $record->status === 'draft')
             ->schema([
                 Repeater::make('items')->hiddenLabel()->minItems(1)->defaultItems(1)->reorderable(false)
@@ -56,14 +56,14 @@ class ReceiptItemsForm
 
     public static function summary(): Section
     {
-        return Section::make('Resumo da compra')->compact()->columnSpanFull()->columns(['md' => 4])->schema([
+        return Section::make('Resumo da ordem de compra')->compact()->columnSpanFull()->columns(['md' => 4])->schema([
             TextEntry::make('item_count')->label('Itens')->state(fn (Get $get) => collect($get('items'))->whereNotNull('product_id')->count()),
             TextEntry::make('receipt_total')->label('Valor da ordem')->money('BRL', locale: 'pt_BR')->color('primary')->size('lg')
                 ->state(fn (Get $get) => collect($get('items'))->sum(fn ($row) => PurchaseReceiptItem::subtotal($row['quantity'] ?? null, $row['unit_price'] ?? null))),
             TextEntry::make('next_step')->label('Próxima etapa')->columnSpan(['md' => 2])->state(fn (?PurchaseReceipt $record) => match ($record?->status) {
-                'pending', 'partial' => 'Estoque liberado. Em Notas de Entrada, abra a NF e escolha Vincular recebimentos.',
+                'pending', 'partial' => 'Estoque liberado. Em Notas de Entrada, abra a NF e escolha Vincular ordens de compra.',
                 'linked' => 'Confira as notas vinculadas abaixo.',
-                'canceled' => 'Cancelado: '.$record->cancellation_reason,
+                'canceled' => 'Cancelada: '.$record->cancellation_reason,
                 default => 'Salve o rascunho e confirme para liberar o estoque. A conta a pagar será gerada na etapa da nota fiscal.',
             }),
         ]);

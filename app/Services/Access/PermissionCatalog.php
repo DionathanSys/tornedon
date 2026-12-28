@@ -30,7 +30,7 @@ class PermissionCatalog
             'services' => ['label' => 'Serviços', 'model' => Models\Service::class, 'owner' => 'created_by', 'assigned' => []],
             'equipments' => ['label' => 'Equipamentos', 'model' => Models\Equipment::class, 'owner' => 'created_by', 'assigned' => []],
             'stock_movements' => ['label' => 'Movimentos de estoque', 'model' => Models\StockMovement::class, 'owner' => 'created_by', 'assigned' => []],
-            'purchase_receipts' => ['label' => 'Recebimentos de compras', 'model' => Models\PurchaseReceipt::class, 'owner' => 'created_by', 'assigned' => []],
+            'purchase_receipts' => ['label' => 'Ordens de compra', 'model' => Models\PurchaseReceipt::class, 'owner' => 'created_by', 'assigned' => []],
             'product_stocks' => ['label' => 'Estoque', 'model' => Models\ProductStock::class, 'owner' => 'created_by', 'assigned' => []],
             'categories' => ['label' => 'Categorias de produtos', 'model' => Models\Category::class, 'owner' => 'created_by', 'assigned' => []],
             'financial_accounts' => ['label' => 'Contas financeiras', 'model' => Models\FinancialAccount::class, 'owner' => 'created_by', 'assigned' => []],

@@ -96,7 +96,7 @@ final class ConfirmEntryAction
                         }
                         abort_unless((int) $record->company_id === (int) Filament::getTenant()?->id, 403);
                         if ($record->receiptAllocations()->exists() && ! ($data['accept_receipt_costs'] ?? false)) {
-                            throw new RuntimeException('Confira e aceite a conciliação dos custos dos recebimentos.');
+                            throw new RuntimeException('Confira e aceite a conciliação dos custos das ordens de compra.');
                         }
                         $costService = app(AcquisitionCostService::class);
                         $costData = $costService->validate($data['acquisition_costs'] ?? ['allocation' => 'value']);
@@ -199,7 +199,7 @@ final class ConfirmEntryAction
 
         return [
             AcquisitionCostsSchema::make($record, $hasReceipts),
-            TextEntry::make('receipt_reconciliation')->label('Conciliação dos recebimentos')
+            TextEntry::make('receipt_reconciliation')->label('Conciliação das ordens de compra')
                 ->state(fn (Get $get): string => app(PurchaseReceiptFiscalService::class)->summary($record, $get('acquisition_costs')))
                 ->visible($hasReceipts)->columnSpanFull(),
             Toggle::make('accept_receipt_costs')->label('Conferi as quantidades e aceito os ajustes de custo apresentados')

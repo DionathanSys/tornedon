@@ -41,7 +41,7 @@ class EditPurchaseReceipt extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('confirmReceipt')->label('Confirmar recebimento')->icon('heroicon-o-check-circle')->color('success')->requiresConfirmation()
+            Action::make('confirmReceipt')->label('Confirmar ordem de compra')->icon('heroicon-o-check-circle')->color('success')->requiresConfirmation()
                 ->modalDescription('As alterações serão salvas e os itens entrarão no estoque imediatamente. Nenhuma conta a pagar será gerada.')
                 ->visible(fn () => $this->getRecord()->status === 'draft' && app(PurchaseReceiptService::class)->allows(Filament::auth()->user(), Filament::getTenant(), 'purchase_receipts.approve', $this->getRecord()))
                 ->action(function (): void {
@@ -52,16 +52,16 @@ class EditPurchaseReceipt extends EditRecord
                     });
                     $this->getRecord()->refresh();
                     $this->fillForm();
-                    Notification::make()->success()->title('Estoque liberado. Recebimento aguardando NF.')->send();
+                    Notification::make()->success()->title('Ordem de compra confirmada. Estoque liberado, aguardando NF.')->send();
                 }),
-            Action::make('cancelReceipt')->label('Cancelar recebimento')->color('danger')->requiresConfirmation()
+            Action::make('cancelReceipt')->label('Cancelar ordem de compra')->color('danger')->requiresConfirmation()
                 ->visible(fn () => in_array($this->getRecord()->status, ['draft', 'pending'], true) && app(PurchaseReceiptService::class)->allows(Filament::auth()->user(), Filament::getTenant(), 'purchase_receipts.cancel', $this->getRecord()))
                 ->schema([Textarea::make('reason')->label('Motivo')->required()->maxLength(500)])
                 ->action(function (array $data): void {
                     app(PurchaseReceiptService::class)->cancel($this->getRecord(), $data['reason'], Filament::auth()->user(), Filament::getTenant());
                     $this->getRecord()->refresh();
                     $this->fillForm();
-                    Notification::make()->success()->title('Recebimento cancelado')->send();
+                    Notification::make()->success()->title('Ordem de compra cancelada')->send();
                 }),
         ];
     }

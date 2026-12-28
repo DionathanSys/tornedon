@@ -31,9 +31,9 @@ class PurchaseReceiptResource extends Resource
 
     protected static string|UnitEnum|null $navigationGroup = 'Estoque';
 
-    protected static ?string $modelLabel = 'Recebimento de compra';
+    protected static ?string $modelLabel = 'Ordem de compra';
 
-    protected static ?string $pluralModelLabel = 'Recebimentos de compras';
+    protected static ?string $pluralModelLabel = 'Ordens de compra';
 
     protected static ?int $navigationSort = 5;
 
@@ -52,11 +52,12 @@ class PurchaseReceiptResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Dados da compra')->icon('heroicon-o-clipboard-document-list')->compact()
+            Section::make('Dados da ordem de compra')->icon('heroicon-o-clipboard-document-list')->compact()
                 ->disabled(fn (?PurchaseReceipt $record) => $record && $record->status !== 'draft')
                 ->columns(['md' => 6])->columnSpanFull()->schema([
                     Select::make('supplier_id')->label('Fornecedor')->options(fn () => self::supplierOptions())->searchable()->native(false)->required()->columnSpan(['md' => 2]),
-                    TextInput::make('order_number')->label('Ordem de compra')->placeholder('Ex.: OC-123')->required()->maxLength(100),
+                    TextInput::make('order_number')->label('Nº da ordem de compra')->placeholder('Ex.: OC-123')
+                        ->helperText('Informe o número da ordem emitida pelo fornecedor.')->required()->maxLength(100),
                     DatePicker::make('received_at')->label('Recebido em')->default(today())->required()->columnSpan(['md' => 2]),
                     TextEntry::make('receipt_status')->label('Situação')->badge()
                         ->state(fn (?PurchaseReceipt $record) => PurchaseReceipt::STATUSES[$record?->status ?? 'draft'])
@@ -75,7 +76,7 @@ class PurchaseReceiptResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->defaultSort('received_at', 'desc')->columns([
-            TextColumn::make('order_number')->label('Ordem de compra')->searchable()->sortable(),
+            TextColumn::make('order_number')->label('Nº da ordem de compra')->searchable()->sortable(),
             TextColumn::make('supplier.name')->label('Fornecedor')->searchable()->sortable(),
             TextColumn::make('received_at')->label('Recebido em')->date('d/m/Y')->sortable(),
             TextColumn::make('status')->label('Situação')->badge()->formatStateUsing(fn ($state) => PurchaseReceipt::STATUSES[$state] ?? $state),

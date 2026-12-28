@@ -10,12 +10,12 @@ class ReceiptAllocationsRelationManager extends RelationManager
 {
     protected static string $relationship = 'receiptAllocations';
 
-    protected static ?string $title = 'Recebimentos conciliados';
+    protected static ?string $title = 'Ordens de compra conciliadas';
 
     public function table(Table $table): Table
     {
         return $table->columns([
-            TextColumn::make('receiptItem.receipt.order_number')->label('Ordem de compra'),
+            TextColumn::make('receiptItem.receipt.order_number')->label('Nº da ordem de compra'),
             TextColumn::make('fiscalDocumentItem.description')->label('Item da nota'),
             TextColumn::make('base_quantity')->label('Quantidade base')->numeric(decimalPlaces: 3),
             TextColumn::make('receiptItem.base_unit')->label('Unidade'),

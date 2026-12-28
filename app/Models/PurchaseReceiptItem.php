@@ -24,7 +24,7 @@ class PurchaseReceiptItem extends Model
             if ($item->getOriginal('stock_movement_id') && $item->isDirty([
                 'purchase_receipt_id', 'product_id', 'operational_unit', 'quantity', 'unit_price', 'base_quantity', 'base_unit', 'stock_movement_id',
             ])) {
-                throw new \LogicException('Itens de recebimento confirmado não podem ser alterados.');
+                throw new \LogicException('Itens de ordem de compra confirmada não podem ser alterados.');
             }
         });
         static::deleting(function (self $item): void {

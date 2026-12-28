@@ -74,7 +74,7 @@ class PurchaseReceiptService
                 fn (array $item): array => Arr::only($item, ['product_id', 'operational_unit', 'quantity', 'unit_price']),
                 $data['items'],
             )));
-            $this->audit($receipt, 'saved', 'Recebimento de compra salvo', $user);
+            $this->audit($receipt, 'saved', 'Ordem de compra salva', $user);
 
             return $receipt->fresh('items');
         });
@@ -90,7 +90,7 @@ class PurchaseReceiptService
             if ($receipt->confirmed_at && $receipt->status !== 'canceled') {
                 return;
             }
-            $this->ensure($receipt->status === 'draft' && $receipt->items()->exists(), 'Recebimento sem itens ou já cancelado.');
+            $this->ensure($receipt->status === 'draft' && $receipt->items()->exists(), 'Ordem de compra sem itens ou já cancelada.');
             foreach ($receipt->items()->orderBy('product_id')->lockForUpdate()->get() as $item) {
                 $product = Product::where('company_id', $company->id)->findOrFail($item->product_id);
                 $this->ensure($product->has_stock_control && $product->is_active, 'Produto sem controle de estoque ou inativo.');
@@ -108,7 +108,7 @@ class PurchaseReceiptService
                 $item->update(['stock_movement_id' => $movement->id, 'base_quantity' => $movement->resolvedBaseQuantity(), 'base_unit' => $movement->base_unit]);
             }
             $receipt->update(['status' => 'pending', 'confirmed_at' => now(), 'confirmed_by' => $user->id]);
-            $this->audit($receipt, 'confirmed', 'Entrada de mercadorias confirmada sem financeiro', $user);
+            $this->audit($receipt, 'confirmed', 'Ordem de compra confirmada com entrada no estoque e sem financeiro', $user);
         });
     }
 
@@ -123,13 +123,13 @@ class PurchaseReceiptService
                 return;
             }
             foreach ($receipt->items()->orderBy('product_id')->lockForUpdate()->get() as $item) {
-                $this->ensure($item->allocations()->withoutGlobalScopes()->lockForUpdate()->get()->isEmpty(), 'Remova os vínculos fiscais pendentes. Recebimentos faturados exigem devolução pela nota.');
+                $this->ensure($item->allocations()->withoutGlobalScopes()->lockForUpdate()->get()->isEmpty(), 'Remova os vínculos fiscais pendentes. Ordens de compra faturadas exigem devolução pela nota.');
                 if (! $item->stock_movement_id) {
                     continue;
                 }
                 $this->authorize($user, $company, 'stock_movements.create');
                 $stock = ProductStock::where('company_id', $company->id)->where('product_id', $item->product_id)->lockForUpdate()->firstOrFail();
-                $this->ensure((float) $stock->quantity_available >= (float) $item->base_quantity, 'Saldo disponível insuficiente para cancelar o recebimento.');
+                $this->ensure((float) $stock->quantity_available >= (float) $item->base_quantity, 'Saldo disponível insuficiente para cancelar a ordem de compra.');
                 $service = app(StockMovementService::class);
                 $movement = $service->create([
                     'company_id' => $company->id, 'product_id' => $item->product_id, 'product_stock_id' => $stock->id,
@@ -141,7 +141,7 @@ class PurchaseReceiptService
                 $item->update(['reversal_movement_id' => $movement->id]);
             }
             $receipt->update(['status' => 'canceled', 'canceled_at' => now(), 'canceled_by' => $user->id, 'cancellation_reason' => $reason]);
-            $this->audit($receipt, 'canceled', 'Recebimento cancelado com movimento compensatório', $user);
+            $this->audit($receipt, 'canceled', 'Ordem de compra cancelada com movimento compensatório', $user);
         });
     }
 

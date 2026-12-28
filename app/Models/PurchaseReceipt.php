@@ -26,18 +26,18 @@ class PurchaseReceipt extends Model
         static::updating(function (self $receipt): void {
             if ($receipt->isDirty(['company_id', 'created_by'])
                 || ($receipt->getOriginal('confirmed_at') && $receipt->isDirty(['supplier_id', 'order_number', 'received_at', 'notes']))) {
-                throw new \LogicException('O recebimento confirmado é imutável. Utilize o cancelamento ou a devolução fiscal.');
+                throw new \LogicException('A ordem de compra confirmada é imutável. Utilize o cancelamento ou a devolução fiscal.');
             }
         });
-        static::deleting(fn () => throw new \LogicException('Utilize o cancelamento para preservar o histórico do recebimento.'));
+        static::deleting(fn () => throw new \LogicException('Utilize o cancelamento para preservar o histórico da ordem de compra.'));
     }
 
     public const STATUSES = [
         'draft' => 'Rascunho',
         'pending' => 'Aguardando NF',
-        'partial' => 'Parcialmente vinculado',
-        'linked' => 'Vinculado à NF',
-        'canceled' => 'Cancelado',
+        'partial' => 'Parcialmente vinculada',
+        'linked' => 'Vinculada à NF',
+        'canceled' => 'Cancelada',
     ];
 
     public function company(): BelongsTo

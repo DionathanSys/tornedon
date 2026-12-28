@@ -112,15 +112,15 @@ class PurchaseReceiptFiscalService
             foreach ($data['allocations'] as $row) {
                 $item = $items->get($row['purchase_receipt_item_id']);
                 $fiscalItem = $document->items()->lockForUpdate()->findOrFail($row['fiscal_document_item_id']);
-                $this->ensure($item !== null, 'Recebimento indisponível nesta empresa ou no seu escopo de acesso.');
+                $this->ensure($item !== null, 'Ordem de compra indisponível nesta empresa ou no seu escopo de acesso.');
                 $receipt = $item->receipt;
-                $this->ensure((int) $receipt->supplier_id === (int) $document->customer_id && $receipt->confirmed_at && $receipt->status !== 'canceled', 'Recebimento deve estar confirmado e pertencer ao mesmo fornecedor.');
-                $this->ensure((int) $item->product_id === (int) $fiscalItem->product_id, 'Produtos do recebimento e da nota devem corresponder.');
+                $this->ensure((int) $receipt->supplier_id === (int) $document->customer_id && $receipt->confirmed_at && $receipt->status !== 'canceled', 'A ordem de compra deve estar confirmada e pertencer ao mesmo fornecedor.');
+                $this->ensure((int) $item->product_id === (int) $fiscalItem->product_id, 'Produtos da ordem de compra e da nota devem corresponder.');
                 $this->ensure($item->base_unit === $fiscalItem->product?->unit?->value, 'Unidade base alterada. Regularize as unidades antes de vincular.');
                 $key = $item->id.':'.$fiscalItem->id;
-                $this->ensure(! isset($seen[$key]), 'Agrupe as quantidades do mesmo recebimento e item fiscal em uma única linha.');
+                $this->ensure(! isset($seen[$key]), 'Agrupe as quantidades do mesmo item da ordem de compra e item fiscal em uma única linha.');
                 $seen[$key] = true;
-                $this->ensure((float) $row['base_quantity'] <= $item->remainingQuantity(lock: true) + 0.00001, 'Quantidade superior ao saldo pendente do recebimento.');
+                $this->ensure((float) $row['base_quantity'] <= $item->remainingQuantity(lock: true) + 0.00001, 'Quantidade superior ao saldo pendente da ordem de compra.');
                 $document->receiptAllocations()->create(Arr::only($row, ['purchase_receipt_item_id', 'fiscal_document_item_id', 'base_quantity']));
             }
             foreach ($document->items()->with('product')->lockForUpdate()->get() as $fiscalItem) {
@@ -129,14 +129,14 @@ class PurchaseReceiptFiscalService
                     $this->ensure($linked <= $this->baseQuantity($fiscalItem) + 0.00001, 'Quantidade vinculada superior à quantidade da nota.');
                 }
             }
-            app(AuditRecorder::class)->recordModelEvent($document, 'purchase_receipt.links_saved', 'Recebimentos vinculados à nota de entrada', actorUserId: $user->id, metadata: ['allocations' => $data['allocations']]);
+            app(AuditRecorder::class)->recordModelEvent($document, 'purchase_receipt.links_saved', 'Ordens de compra vinculadas à nota de entrada', actorUserId: $user->id, metadata: ['allocations' => $data['allocations']]);
         });
     }
 
     public function baseQuantity(FiscalDocumentItem $item): float
     {
         $product = $item->product;
-        $this->ensure($product !== null, 'Vincule os produtos da nota antes de conciliar os recebimentos.');
+        $this->ensure($product !== null, 'Vincule os produtos da nota antes de conciliar as ordens de compra.');
         if ((float) $item->taxable_quantity > 0 && filled($item->taxable_unit)) {
             $this->ensure($item->taxable_unit === $product->unit->value, 'A unidade tributável deve corresponder à unidade base do estoque.');
 
@@ -158,7 +158,7 @@ class PurchaseReceiptFiscalService
             if ($links->isEmpty()) {
                 return false;
             }
-            $this->ensure(! $document->canceled && ! $document->isOperationalHistory(), 'Nota cancelada ou histórica não pode processar recebimentos.');
+            $this->ensure(! $document->canceled && ! $document->isOperationalHistory(), 'Nota cancelada ou histórica não pode processar ordens de compra.');
             $receiptIds = PurchaseReceiptItem::withoutGlobalScope(RoleRecordScope::class)->whereIn('id', $links->pluck('purchase_receipt_item_id'))->pluck('purchase_receipt_id');
             PurchaseReceipt::withoutGlobalScope(RoleRecordScope::class)->whereIn('id', $receiptIds)->orderBy('id')->lockForUpdate()->get();
             $receiptItems = PurchaseReceiptItem::withoutGlobalScope(RoleRecordScope::class)->whereIn('id', $links->pluck('purchase_receipt_item_id'))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
@@ -173,7 +173,7 @@ class PurchaseReceiptFiscalService
                 }
                 $this->ensure($fiscalItem->product && (int) $fiscalItem->product->company_id === (int) $document->company_id, 'Produto fiscal inválido para esta empresa.');
                 $quantity = $this->baseQuantity($fiscalItem);
-                $this->ensure($quantity > 0 && abs($itemLinks->sum('base_quantity') - $quantity) < 0.00001, 'Concilie toda a quantidade do item '.$fiscalItem->item_number.' com os recebimentos antes de confirmar.');
+                $this->ensure($quantity > 0 && abs($itemLinks->sum('base_quantity') - $quantity) < 0.00001, 'Concilie toda a quantidade do item '.$fiscalItem->item_number.' com as ordens de compra antes de confirmar.');
                 $allocatedAmount = 0;
                 $allocatedQuantity = 0;
                 foreach ($itemLinks as $link) {
@@ -181,8 +181,8 @@ class PurchaseReceiptFiscalService
                     $receipt = PurchaseReceipt::withoutGlobalScope(RoleRecordScope::class)->findOrFail($receiptItem->purchase_receipt_id);
                     $this->ensure((int) $receipt->company_id === (int) $document->company_id && (int) $receipt->supplier_id === (int) $document->customer_id
                         && $receipt->confirmed_at && $receipt->status !== 'canceled'
-                        && (int) $receiptItem->product_id === (int) $fiscalItem->product_id && $receiptItem->base_unit === $fiscalItem->product->unit->value, 'O recebimento não corresponde mais à empresa, fornecedor, produto ou unidade da nota.');
-                    $this->ensure($receiptItem->remainingQuantity(lock: true) >= -0.00001, 'Recebimento com quantidade vinculada acima do saldo.');
+                        && (int) $receiptItem->product_id === (int) $fiscalItem->product_id && $receiptItem->base_unit === $fiscalItem->product->unit->value, 'A ordem de compra não corresponde mais à empresa, fornecedor, produto ou unidade da nota.');
+                    $this->ensure($receiptItem->remainingQuantity(lock: true) >= -0.00001, 'Ordem de compra com quantidade vinculada acima do saldo.');
                     $allocatedQuantity += (float) $link->base_quantity;
                     $fiscalAmount = round(round($costs[$fiscalItem->id]['total'] * $allocatedQuantity / $quantity, 2) - $allocatedAmount, 2);
                     $allocatedAmount += $fiscalAmount;
@@ -236,13 +236,13 @@ class PurchaseReceiptFiscalService
                 'entry_movement_id' => $entry->id, 'adjustment_movement_id' => $adjustment->id,
                 'request_key' => (string) Str::uuid(), 'amount' => $difference,
                 'inventory_amount' => $inventoryAmount, 'consumed_amount' => round($difference - $inventoryAmount, 2),
-                'reason' => 'Conciliação de recebimento #'.$link->id.' — NF '.$document->document_number, 'created_by' => $userId,
+                'reason' => 'Conciliação de ordem de compra — vínculo #'.$link->id.' — NF '.$document->document_number, 'created_by' => $userId,
             ]);
         }
         $link->forceFill(['provisional_amount' => $provisional, 'fiscal_amount' => $fiscalAmount, 'cost_difference' => $difference,
             'inventory_amount' => $inventoryAmount, 'consumed_amount' => round($difference - $inventoryAmount, 2),
             'adjustment_movement_id' => $adjustment?->id, 'processed_at' => now()])->saveQuietly();
-        app(AuditRecorder::class)->recordModelEvent($document, 'purchase_receipt.reconciled', 'Entrada existente conciliada com a nota fiscal', actorUserId: $userId,
+        app(AuditRecorder::class)->recordModelEvent($document, 'purchase_receipt.reconciled', 'Ordem de compra conciliada com a nota fiscal', actorUserId: $userId,
             metadata: ['allocation_id' => $link->id, 'base_quantity' => $link->base_quantity, 'cost_difference' => $difference, 'inventory_amount' => $inventoryAmount]);
     }
 

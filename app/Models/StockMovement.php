@@ -14,7 +14,7 @@ class StockMovement extends Model
     {
         $protect = function (self $movement): void {
             if (in_array($movement->getRawOriginal('source_type'), ['purchase_receipt', 'purchase_receipt_item'], true)) {
-                throw new \LogicException('Movimento de recebimento não pode ser alterado ou excluído. Utilize o cancelamento rastreado do recebimento.');
+                throw new \LogicException('Movimento de ordem de compra não pode ser alterado ou excluído. Utilize o cancelamento rastreado da ordem de compra.');
             }
             if (isset($movement->getOriginal('additional_info')['acquisition_cost']) && $movement->isDirty([
                 'company_id', 'product_id', 'product_stock_id', 'type', 'quantity', 'base_quantity', 'operational_quantity',
