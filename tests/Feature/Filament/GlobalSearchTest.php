@@ -2,13 +2,11 @@
 
 namespace Tests\Feature\Filament;
 
-use App\Enum\FiscalDocument\OperationType;
 use App\Filament\Clusters\Financial\Resources\FiscalDocuments\FiscalDocumentResource as IncomingFiscalDocumentResource;
 use App\Filament\Clusters\Financial\Resources\Invoices\InvoiceResource;
 use App\Filament\Clusters\Sales\Resources\FiscalDocuments\FiscalDocumentResource as OutgoingFiscalDocumentResource;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\ServiceOrderResource;
 use App\Models\Company;
-use App\Models\FiscalDocument;
 use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\ServiceOrder;
@@ -70,29 +68,10 @@ class GlobalSearchTest extends TestCase
         $this->assertSearchIsTenantScoped(InvoiceResource::class, $invoice, ['87421']);
     }
 
-    public function test_fiscal_documents_are_searchable_by_number_or_key_only_in_current_company_and_operation(): void
+    public function test_fiscal_documents_are_not_globally_searchable(): void
     {
-        foreach ([IncomingFiscalDocumentResource::class => OperationType::ENTRADA,
-            OutgoingFiscalDocumentResource::class => OperationType::SAIDA] as $resource => $operation) {
-            $document = FiscalDocument::create([
-                'company_id' => $this->company->id,
-                'customer_id' => Partner::factory()->create()->id,
-                'created_by' => $this->user->id,
-                'document_type' => 'nfe',
-                'status' => 'pending',
-                'operation_type' => $operation,
-                'document_number' => '87421',
-                'document_key' => str_repeat((string) $operation->value, 44),
-                'issued_at' => today(),
-                'movement_at' => today(),
-            ]);
-
-            $this->assertSearchIsTenantScoped($resource, $document, ['87421', $document->document_key]);
-        }
-
-        // Both operation types share the same number, but each resource must return its own note.
         foreach ([IncomingFiscalDocumentResource::class, OutgoingFiscalDocumentResource::class] as $resource) {
-            $this->assertCount(1, $resource::getGlobalSearchResults('87421'));
+            $this->assertFalse($resource::canGloballySearch());
         }
     }
 
@@ -113,9 +92,6 @@ class GlobalSearchTest extends TestCase
                 $this->assertSame($resource::getGlobalSearchResultTitle($expectedRecord), $results->first()->title);
                 $this->assertSame($resource::getUrl('edit', ['record' => $expectedRecord]), $results->first()->url);
 
-                if ($expectedRecord instanceof FiscalDocument) {
-                    $this->assertSame(['Chave de acesso' => $expectedRecord->document_key], $results->first()->details);
-                }
             }
 
             $this->assertCount(0, $resource::getGlobalSearchResults('inexistente'));
