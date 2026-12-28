@@ -185,8 +185,8 @@ class StockMovementsTable
             ->columnManagerLayout(ColumnManagerLayout::Modal)
             ->columnManagerWidth(Width::FiveExtraLarge)
             ->columnManagerTriggerAction(fn (Action $action) => $action
-                ->extraModalWindowAttributes(['class' => 'stock-movements-column-manager'])
-                ->modalContentFooter(view('filament.tables.stock-movements-column-manager-styles')));
+                ->extraModalWindowAttributes(['class' => 'column-manager-grid'])
+                ->modalContentFooter(view('filament.tables.column-manager-grid-styles')));
     }
 
     public static function resolveRecordUrl(StockMovement $record): ?string

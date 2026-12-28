@@ -331,7 +331,11 @@ class ServiceOrdersTable
             ->persistFiltersInSession()
             ->persistSearchInSession()
             ->columnManagerLayout(ColumnManagerLayout::Modal)
-            ->columnManagerColumns(2)
+            ->columnManagerColumns(['default' => 1, 'sm' => 2])
+            ->columnManagerWidth(Width::TwoExtraLarge)
+            ->columnManagerTriggerAction(fn (Action $action) => $action
+                ->extraModalWindowAttributes(['class' => 'column-manager-grid'])
+                ->modalContentFooter(view('filament.tables.column-manager-grid-styles')))
             ->searchPlaceholder('Buscar por número, cliente, equipamento, local...');
     }
 }
