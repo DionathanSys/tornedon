@@ -54,7 +54,6 @@
                 <th>Serviço</th>
                 <th>Qtd</th>
                 <th>Valor Unit.</th>
-                <th>Desconto</th>
                 <th>Total</th>
                 <th>Obs</th>
             </tr>
@@ -65,13 +64,12 @@
                 <td class="relation-code">{{ $item['service'] }}</td>
                 <td>{{ $item['quantity'] }}</td>
                 <td>{{ $item['unit_price'] }}</td>
-                <td>{{ $item['discount_amount'] }}</td>
                 <td>{{ $item['total_amount'] }}</td>
                 <td>{{ $item['observations'] }}</td>
             </tr>
             @empty
             <tr>
-                <td colspan="6" class="text-right">Sem itens.</td>
+                <td colspan="5" class="text-right">Sem itens.</td>
             </tr>
             @endforelse
         </tbody>
@@ -88,7 +86,6 @@
                 <th>Unidade</th>
                 <th>Qtd</th>
                 <th>Valor Unit.</th>
-                <th>Desconto</th>
                 <th>Total</th>
                 <th>Obs</th>
             </tr>
@@ -100,13 +97,12 @@
                 <td>{{ $item['unit_of_measure'] }}</td>
                 <td>{{ $item['quantity'] }}</td>
                 <td>{{ $item['unit_price'] }}</td>
-                <td>{{ $item['discount_amount'] }}</td>
                 <td>{{ $item['total_amount'] }}</td>
                 <td>{{ $item['observations'] }}</td>
             </tr>
             @empty
             <tr>
-                <td colspan="7" class="text-right">Sem produtos vinculados.</td>
+                <td colspan="6" class="text-right">Sem produtos vinculados.</td>
             </tr>
             @endforelse
         </tbody>
