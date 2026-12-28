@@ -103,11 +103,13 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
                     $regime = $this->editingPeriodId ? $profile?->regimePeriods->find($this->editingPeriodId)?->tax_regime : $profile?->tax_regime;
 
                     return IbsCbsRegime::optionsFor($regime);
-                })->live(),
-            Forms\Components\DatePicker::make('valid_from')->label('Início')->minDate('2027-01-01')->required(),
+                })->helperText('Selecione a forma de recolhimento confirmada com a contabilidade.')->live(),
+            Forms\Components\DatePicker::make('valid_from')->label('Início da vigência')->minDate('2027-01-01')->required()
+                ->helperText('Primeiro dia de aplicação desta configuração, a partir de janeiro de 2027.'),
             Forms\Components\DatePicker::make('valid_until')->label('Fim (inclusive)')->afterOrEqual('valid_from')
-                ->helperText('Deixe em branco se não houver data final.'),
+                ->helperText('Este dia ainda pertence à vigência. Deixe em branco se não houver data final.'),
             Forms\Components\Textarea::make('notes')->label('Fundamento ou observações')->rows(2)->maxLength(1000)
+                ->helperText('Registre a orientação contábil. Obrigatório para IBS no regime regular com CBS no DAS.')
                 ->required(fn (Get $get) => $get('ibs_cbs_regime') === IbsCbsRegime::IBS_REGULAR_CBS_DAS->value)
                 ->columnSpanFull(),
         ]);
