@@ -157,7 +157,6 @@ class BuildNfseMunicipalPayloadAction implements NfsePayloadBuilder
                 $codigoServico = $this->normalizeServiceCode(
                     $item->municipal_tax_code
                     ?? $item->service?->municipal_tax_code
-                    ?? $profile?->default_municipal_tax_code
                 );
 
                 $codigoNbs = $this->normalizeNbsCode(
@@ -211,8 +210,9 @@ class BuildNfseMunicipalPayloadAction implements NfsePayloadBuilder
                     $itemPayload['informacoes_complementares'] = $item->additional_information;
                 }
 
-                if ($item->cnae_code || $profile?->service_cnae_code) {
-                    $itemPayload['codigo_cnae'] = $item->cnae_code ?? $profile?->service_cnae_code;
+                $cnaeCode = $item->cnae_code ?? $item->service?->cnae_code;
+                if ($cnaeCode) {
+                    $itemPayload['codigo_cnae'] = $cnaeCode;
                 }
 
                 if ($codigoNbs !== '') {
@@ -221,7 +221,6 @@ class BuildNfseMunicipalPayloadAction implements NfsePayloadBuilder
 
                 $ctm = $item->municipal_tax_code
                     ?? $item->service?->municipal_tax_code
-                    ?? $profile?->default_municipal_tax_code
                     ?? null;
                 if ($ctm) {
                     $itemPayload['codigo_tributacao_municipio'] = $ctm;

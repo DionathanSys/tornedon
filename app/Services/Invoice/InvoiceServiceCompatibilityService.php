@@ -195,15 +195,17 @@ final class InvoiceServiceCompatibilityService
             $rate = $rtcParameters['signature']['iss_rate'];
         }
         $signature = [
-            'service_code' => $this->code($this->text($service->municipal_tax_code) ?? $this->text($profile?->default_municipal_tax_code) ?? $this->text($profile?->default_service_code), 6, false),
+            'service_code' => $this->code($this->text($service->municipal_tax_code), 6, false),
             'nbs' => $this->code($this->text($service->nbs_code) ?? $this->text($profile?->default_nbs_code), 9, true),
-            'cnae' => $this->text($service->cnae_code) ?? $this->text($profile?->service_cnae_code),
+            'cnae' => $this->text($service->cnae_code),
             'service_city_code' => $this->text($city),
             'location' => $this->text($city) ? null : $this->text($order->location),
             'iss_rate' => $this->rate($rate, 'iss_rate'),
             'iss_withheld' => $service->iss_withheld ?? $profile?->iss_withheld_default,
             'iss_exigibility' => $service->iss_exigibility?->value ?? ($rtc ? null : '1'),
-            'national_cst' => $profile?->nfse_nacional_cst_default,
+            // O RTC usa o CST IBS/CBS da regra; o CST nacional legado não
+            // deve invalidar a compatibilidade de documentos a partir de 2027.
+            ...($rtc ? [] : ['national_cst' => $profile?->nfse_nacional_cst_default]),
             'tax_regime' => $profile?->tax_regime?->value,
             'iss_regime' => $profile?->nfse_nacional_regime_apuracao,
         ];

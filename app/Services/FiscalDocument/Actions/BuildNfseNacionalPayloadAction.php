@@ -363,7 +363,6 @@ class BuildNfseNacionalPayloadAction implements NfsePayloadBuilder
         $serviceCode = $this->normalizeServiceCode(
             $firstItem->municipal_tax_code
                 ?? $firstItem->service?->municipal_tax_code
-                ?? $profile?->default_municipal_tax_code
         );
 
         $nbsCode = $this->normalizeNbsCode(

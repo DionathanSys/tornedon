@@ -81,12 +81,13 @@ class ServiceForm
                             ->label('Código CNAE')
                             ->maxLength(50)
                             ->autocomplete(false)
+                            ->default(fn (\App\Services\Fiscal\FiscalProfileService $service) => $service->getDefaultCnaeCode())
                             ->helperText('Classificação Nacional de Atividades Econômicas'),
                         TextInput::make('municipal_tax_code')
-                            ->label('Código Tributação Municipal')
+                            ->label('Item da LC 116/2003 (código nacional)')
                             ->belowContent(HelpPopover::make(
-                                'Código de Tributação Municipal',
-                                'Informe o código do serviço conforme tabela da prefeitura do município de incidência do ISS. Este valor pode variar por cidade (ex.: 14.01, 7.02, 0101).'
+                                'Item da LC 116/2003',
+                                'Informe o código nacional de 6 dígitos do serviço. O valor inicial vem do Perfil Fiscal e pode ser alterado neste cadastro.'
                             ))
                             ->maxLength(50)
                             ->autocomplete(false)

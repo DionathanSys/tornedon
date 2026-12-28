@@ -300,7 +300,6 @@ class FiscalEmissionPreflightService
         $serviceCode = $this->normalizeNfseServiceCode(
             $item->municipal_tax_code
                 ?? $item->service?->municipal_tax_code
-                ?? $profile?->default_municipal_tax_code
         );
 
         if ($serviceCode === '') {

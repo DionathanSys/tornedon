@@ -202,19 +202,18 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
             'tax_observations_default' => $this->toKeyValueState($profile?->tax_observations_default),
             'informacoes_complementares_padrao' => $profile?->informacoes_complementares_padrao,
 
-            // NFS-e / ISS
+            // NFS-e Nacional: os campos compartilhados de ISS também são usados no DPS.
             'iss_rate_default' => $profile?->iss_rate_default,
             'iss_withheld_default' => $profile?->iss_withheld_default ?? false,
             'allow_unconditional_discount_nfse' => $profile?->allow_unconditional_discount_nfse ?? false,
             'nfse_special_tax_regime' => $profile?->nfse_special_tax_regime,
-            'default_service_code' => $profile?->default_service_code,
+            'default_service_code' => $profile?->default_service_code ?? $profile?->default_municipal_tax_code,
             'service_cnae_code' => $profile?->service_cnae_code,
             'default_nbs_code' => $profile?->default_nbs_code,
             'default_municipal_tax_code' => $profile?->default_municipal_tax_code,
             'default_service_city_code' => $profile?->default_service_city_code,
             'default_nfse_additional_information' => $profile?->default_nfse_additional_information,
 
-            // NFS-e Nacional
             'nfse_nacional_regime_apuracao' => $profile?->nfse_nacional_regime_apuracao,
             'nfse_nacional_cst_default' => $profile?->nfse_nacional_cst_default,
         ]);
@@ -412,8 +411,11 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
                     ->collapsible()
                     ->collapsed(),
 
-                // CFOP Rules
+                // Legado oculto: o CFOP deve ser configurado em Regras Fiscais,
+                // evitando dois cadastros concorrentes para a mesma operação.
+                // Os dados existentes são preservados para o fallback anterior a 2027.
                 \Filament\Schemas\Components\Section::make('Regras de CFOP por Operação')
+                    ->hidden()
                     ->description('Define automaticamente o CFOP com base na natureza da operação.')
                     ->icon('heroicon-o-document-magnifying-glass')
                     ->schema([
@@ -490,105 +492,124 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
                     ->collapsible()
                     ->collapsed(),
 
-                // NFS-e / ISS
-                \Filament\Schemas\Components\Section::make('NFS-e / ISS')
-                    ->description('Configuração padrão para emissão de Notas Fiscais de Serviço.')
-                    ->icon('heroicon-o-wrench-screwdriver')
+                // Os campos compartilhados com o municipal permanecem com as mesmas
+                // chaves e persistência: unificar a interface não altera a emissão.
+                \Filament\Schemas\Components\Section::make('NFS-e Nacional')
+                    ->description('Configurações da empresa e padrões para emissão nacional (DPS). Os dados específicos do serviço ou do item têm prioridade nos campos que admitem substituição.')
+                    ->icon('heroicon-o-globe-alt')
                     ->schema([
-                        Forms\Components\TextInput::make('iss_rate_default')
-                            ->label('Alíquota ISS Padrão (%)')
-                            ->numeric()
-                            ->step(0.01)
-                            ->suffix('%')
-                            ->helperText('Alíquota ISS usada quando o serviço não tem alíquota própria.')
-                            ->columnSpan(['md' => 1]),
+                        \Filament\Schemas\Components\Fieldset::make('Regime de tributação')
+                            ->schema([
+                                Forms\Components\Select::make('nfse_special_tax_regime')
+                                    ->label('Regime Especial de Tributação')
+                                    ->options([
+                                        '0' => '0 - Nenhum',
+                                        '1' => '1 - Microempresa Municipal',
+                                        '2' => '2 - Estimativa',
+                                        '3' => '3 - Sociedade de Profissionais',
+                                        '4' => '4 - Cooperativa',
+                                        '5' => '5 - MEI',
+                                        '6' => '6 - ME/EPP',
+                                    ])
+                                    ->native(false)
+                                    ->helperText('Enviado como regime de tributação na NFS-e Nacional. Confirme o enquadramento com a contabilidade.'),
 
-                        Forms\Components\Toggle::make('iss_withheld_default')
-                            ->label('ISS Retido por Padrão')
-                            ->helperText('Se ativado, novos itens de NFS-e terão ISS retido por padrão.')
-                            ->columnSpan(['md' => 1]),
-
-                        Forms\Components\Toggle::make('allow_unconditional_discount_nfse')
-                            ->label('Permite desconto incondicionado')
-                            ->helperText('Quando ativado, o desconto das ordens de serviço será enviado como desconto incondicionado na NFS-e.')
-                            ->columnSpan(['md' => 1]),
-
-                        Forms\Components\Select::make('nfse_special_tax_regime')
-                            ->label('Regime Especial de Tributação')
-                            ->options([
-                                '0' => '0 - Nenhum',
-                                '1' => '1 - Microempresa Municipal',
-                                '2' => '2 - Estimativa',
-                                '3' => '3 - Sociedade de Profissionais',
-                                '4' => '4 - Cooperativa',
-                                '5' => '5 - MEI',
-                                '6' => '6 - ME/EPP',
+                                Forms\Components\Select::make('nfse_nacional_regime_apuracao')
+                                    ->label('Regime de Apuração')
+                                    ->options([
+                                        '1' => '1 - Tributos federais e municipais pelo SN',
+                                        '2' => '2 - Tributos federais pelo SN e ISSQN por fora do SN',
+                                        '3' => '3 - Tributos federais e municipais por fora do SN',
+                                    ])
+                                    ->native(false)
+                                    ->helperText('Exigido pelo fluxo atual para Simples Nacional com regime especial ME/EPP. Não substitui a vigência de IBS e CBS.'),
                             ])
-                            ->native(false)
-                            ->columnSpan(['md' => 1]),
+                            ->columns(['md' => 2])
+                            ->columnSpanFull(),
 
-                        Forms\Components\TextInput::make('default_service_code')
-                            ->label('Código Serviço Padrão (LC 116)')
-                            ->maxLength(10)
-                            ->placeholder('Ex: 14.01')
-                            ->columnSpan(['md' => 1]),
+                        \Filament\Schemas\Components\Fieldset::make('ISS e descontos')
+                            ->schema([
+                                Forms\Components\TextInput::make('iss_rate_default')
+                                    ->label('Alíquota ISS Padrão (%)')
+                                    ->numeric()
+                                    ->step(0.01)
+                                    ->suffix('%')
+                                    ->helperText('Usada na falta de alíquota específica. No RTC, o serviço e o enquadramento vigente são consultados antes deste padrão.'),
 
-                        Forms\Components\TextInput::make('service_cnae_code')
-                            ->label('CNAE Serviço')
-                            ->maxLength(7)
-                            ->placeholder('Ex: 6201500')
-                            ->columnSpan(['md' => 1]),
+                                Forms\Components\Toggle::make('iss_withheld_default')
+                                    ->label('ISS Retido por Padrão')
+                                    ->helperText('Usado quando não houver definição específica de retenção no serviço ou no item.'),
 
-                        Forms\Components\TextInput::make('default_nbs_code')
-                            ->label('Código NBS Padrão')
-                            ->maxLength(9)
-                            ->columnSpan(['md' => 1]),
+                                Forms\Components\Toggle::make('allow_unconditional_discount_nfse')
+                                    ->label('Destacar desconto incondicionado')
+                                    ->helperText('Na geração pela fatura, envia o valor bruto e destaca os descontos das OS. Desativado, envia o valor líquido sem destaque separado.')
+                                    ->columnSpanFull(),
+                            ])
+                            ->columns(['md' => 2])
+                            ->columnSpanFull(),
 
-                        Forms\Components\TextInput::make('default_municipal_tax_code')
-                            ->label('Código Tributação Município')
-                            ->maxLength(20)
-                            ->helperText('Código do item da lista de serviços no município.')
-                            ->columnSpan(['md' => 1]),
+                        \Filament\Schemas\Components\Fieldset::make('Códigos do serviço e local de prestação')
+                            ->schema([
+                                Forms\Components\TextInput::make('default_municipal_tax_code')
+                                    // Padrão antigo preservado apenas para iniciar novos cadastros.
+                                    // O LC 116 é editado abaixo; a emissão consulta o serviço/item.
+                                    ->hidden()
+                                    ->dehydrated(false),
 
-                        Forms\Components\TextInput::make('default_service_city_code')
-                            ->label('Código Município Prestação (IBGE)')
-                            ->maxLength(7)
-                            ->helperText('Código IBGE padrão usado no campo codigo_municipio_prestacao da NFS-e.')
-                            ->columnSpan(['md' => 1]),
+                                Forms\Components\TextInput::make('default_nbs_code')
+                                    ->label('Código NBS Padrão')
+                                    ->maxLength(9)
+                                    ->helperText('NBS de 9 dígitos usado quando não estiver definido no item ou no serviço.'),
+
+                                Forms\Components\TextInput::make('default_service_city_code')
+                                    ->label('Município padrão da prestação (IBGE)')
+                                    ->maxLength(7)
+                                    ->helperText('Código IBGE de 7 dígitos. O local fiscal específico da prestação tem prioridade; na falta deste padrão, o fluxo consulta o endereço da empresa.')
+                                    ->columnSpanFull(),
+                            ])
+                            ->columns(['md' => 2])
+                            ->columnSpanFull(),
 
                         Forms\Components\Textarea::make('default_nfse_additional_information')
                             ->label('Informações Complementares NFS-e (padrão)')
                             ->rows(3)
                             ->maxLength(2000)
-                            ->helperText('Texto padrão nas informações complementares de cada NFS-e emitida.')
+                            ->helperText('Usado quando não há informações complementares no documento nem nos itens. Não é acrescentado automaticamente aos textos já existentes.')
                             ->columnSpanFull(),
-                    ])
-                    ->columns(['md' => 2])
-                    ->collapsible()
-                    ->collapsed(),
 
-                // NFS-e Nacional
-                \Filament\Schemas\Components\Section::make('NFS-e Nacional')
-                    ->description('Configurações específicas para emissão de NFS-e no modelo Nacional (DPS). Estes campos só são utilizados quando o modelo de NFS-e da empresa está definido como "Nacional".')
-                    ->icon('heroicon-o-globe-alt')
-                    ->schema([
-                        Forms\Components\Select::make('nfse_nacional_regime_apuracao')
-                            ->label('Regime de Apuração')
-                            ->options([
-                                '1' => '1 - Tributos federais e municipais pelo SN',
-                                '2' => '2 - Tributos federais pelo SN e ISSQN por fora do SN',
-                                '3' => '3 - Tributos federais e municipais por fora do SN',
+                        // Defaults somente na criação: alterações no perfil não devem
+                        // preencher lacunas ou modificar serviços/documentos já existentes.
+                        \Filament\Schemas\Components\Fieldset::make('Valores iniciais para novos serviços')
+                            ->schema([
+                                Forms\Components\TextInput::make('default_service_code')
+                                    ->label('Item da LC 116/2003 (código nacional)')
+                                    ->maxLength(10)
+                                    ->placeholder('Código nacional de 6 dígitos')
+                                    ->helperText('Preenche apenas novos cadastros de serviços e pode ser alterado em cada serviço. Não é fallback na emissão.'),
+
+                                Forms\Components\TextInput::make('service_cnae_code')
+                                    ->label('CNAE Serviço')
+                                    ->maxLength(7)
+                                    ->placeholder('Ex: 6201500')
+                                    ->helperText('Preenche apenas novos cadastros de serviços e pode ser alterado em cada serviço. Não é fallback na emissão.'),
                             ])
-                            ->native(false)
-                            ->helperText('Campo exigido na NFS-e Nacional para emitentes do Simples Nacional ME/EPP. Use as opções oficiais retornadas pela API/governo.')
-                            ->columnSpan(['md' => 1]),
+                            ->columns(['md' => 2])
+                            ->columnSpanFull(),
 
-                        Forms\Components\TextInput::make('nfse_nacional_cst_default')
-                            ->label('CST Padrão (Tributos Nacionais)')
-                            ->maxLength(10)
-                            ->placeholder('Ex: 00, 01, 06')
-                            ->helperText('Código de Situação Tributária padrão para PIS/COFINS/INSS/IR/CSLL na NFS-e Nacional. Se omitido, será usado "00".')
-                            ->columnSpan(['md' => 1]),
+                        \Filament\Schemas\Components\Section::make('Compatibilidade com documentos anteriores a 2027')
+                            ->schema([
+                                Forms\Components\TextInput::make('nfse_nacional_cst_default')
+                                    ->label('CST Padrão (Tributos Nacionais — legado)')
+                                    ->maxLength(10)
+                                    ->placeholder('Ex: 00, 01, 06')
+                                    ->helperText('Padrão do bloco de tributos nacionais anterior a 2027; se ausente, usa 00. O fluxo RTC remove esse bloco e usa o CST IBS/CBS da regra fiscal.')
+                                    ->columnSpanFull(),
+                            ])
+                            ->columns(['md' => 2])
+                            ->secondary()
+                            ->collapsible()
+                            ->collapsed()
+                            ->columnSpanFull(),
                     ])
                     ->columns(['md' => 2])
                     ->collapsible()
@@ -647,22 +668,8 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
             'ipi_aliquota_default' => $data['ipi_aliquota_default'] ?? null,
             'ipi_enquadramento' => $data['ipi_enquadramento'] ?? null,
 
-            // CFOP
-            'cfop_rules' => collect($data['cfop_rules'] ?? [])
-                ->filter(fn (array $rule) => ! empty($rule['operation_nature']) && ! empty($rule['cfop']))
-                ->mapWithKeys(function (array $rule): array {
-                    $exceptions = collect($rule['cfop_exceptions'] ?? [])
-                        ->filter(fn ($cfop, $prefix) => ! empty($prefix) && ! empty($cfop))
-                        ->toArray();
-
-                    return [
-                        $rule['operation_nature'] => [
-                            'default_cfop' => $rule['cfop'],
-                            'exceptions' => $exceptions,
-                        ],
-                    ];
-                })
-                ->toArray(),
+            // Não gravar cfop_rules: a seção legada está oculta e sua ausência
+            // no formulário não deve apagar as regras já salvas no perfil.
 
             // Info complementar
             'additional_tax_information_default' => $data['additional_tax_information_default'] ?? null,
@@ -671,7 +678,7 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
             'tax_observations_default' => $this->toPayloadObservationList($data['tax_observations_default'] ?? []),
             'informacoes_complementares_padrao' => $data['informacoes_complementares_padrao'] ?? null,
 
-            // NFS-e / ISS
+            // NFS-e Nacional e campos compartilhados/legados preservados.
             'iss_rate_default' => $data['iss_rate_default'] ?? null,
             'iss_withheld_default' => $data['iss_withheld_default'] ?? false,
             'allow_unconditional_discount_nfse' => $data['allow_unconditional_discount_nfse'] ?? false,
@@ -679,11 +686,11 @@ class FiscalProfileSettingsPage extends Page implements Forms\Contracts\HasForms
             'default_service_code' => $data['default_service_code'] ?? null,
             'service_cnae_code' => $data['service_cnae_code'] ?? null,
             'default_nbs_code' => $data['default_nbs_code'] ?? null,
-            'default_municipal_tax_code' => $data['default_municipal_tax_code'] ?? null,
+            // Preservar o antigo default_municipal_tax_code oculto; o padrão
+            // editável de LC 116 para novos serviços é default_service_code.
             'default_service_city_code' => $data['default_service_city_code'] ?? null,
             'default_nfse_additional_information' => $data['default_nfse_additional_information'] ?? null,
 
-            // NFS-e Nacional
             'nfse_nacional_regime_apuracao' => $data['nfse_nacional_regime_apuracao'] ?? null,
             'nfse_nacional_cst_default' => $data['nfse_nacional_cst_default'] ?? null,
         ]);

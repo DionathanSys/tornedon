@@ -65,6 +65,24 @@ class FiscalEmissionPreflightServiceTest extends TestCase
         $this->assertSame(1, $result->candidateNumber);
     }
 
+    public function test_legacy_nfe_preflight_does_not_require_cfop_rules_in_the_profile(): void
+    {
+        [, $document] = $this->createReadyNfeDocument();
+        $document->update(['issued_at' => '2026-12-01', 'movement_at' => '2026-12-01']);
+        $document->company->fiscalProfile()->update(['cfop_rules' => null]);
+
+        $config = Mockery::mock(NfeConfigService::class);
+        $config->shouldReceive('resolveAmbiente')->andReturn(2);
+        $config->shouldReceive('resolveSerie')->andReturn('1');
+        $this->app->instance(NfeConfigService::class, $config);
+
+        $service = app(FiscalEmissionPreflightService::class);
+        $result = $service->validateForQueue($document);
+
+        $this->assertNotNull($result, $service->getMessage());
+        $this->assertSame('sale', $result->scenarioCode);
+    }
+
     public function test_stock_is_revalidated_before_queue_and_before_the_actual_send(): void
     {
         [$user, $document] = $this->createReadyNfeDocument();

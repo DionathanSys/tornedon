@@ -76,9 +76,9 @@ class FiscalDocumentItemResolverService
 
             // NFS-e
             serviceId:      $service->id,
-            serviceCode:    $service->municipal_tax_code ?? NfseDocumentService::getDefaultMunicipalTaxCode($companyId),
+            serviceCode:    $service->municipal_tax_code,
             nbsCode:        $service->nbs_code           ?? NfseDocumentService::getDefaultNbsCode($companyId),
-            cnaeCode:       $service->cnae_code          ?? NfseDocumentService::getDefaultCnaeCode($companyId),
+            cnaeCode:       $service->cnae_code,
             issRate:        $service->tax_rate           ? (float) $service->tax_rate : null,
             issExigibility: $service->iss_exigibility?->value,
         );

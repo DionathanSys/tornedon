@@ -102,6 +102,49 @@ class InvoiceServiceCompatibilityTest extends TestCase
         ], $this->actor->id, false);
     }
 
+    public function test_missing_service_lc_is_not_filled_from_profile_when_generating_nfse(): void
+    {
+        $this->profile->update(['default_service_code' => '140101', 'service_cnae_code' => '6201500']);
+        $this->order($this->service(['municipal_tax_code' => null, 'cnae_code' => null]));
+
+        $service = app(InvoiceService::class);
+        $document = $service->createFiscalDocument($this->invoice->fresh(), [
+            'document_type' => 'nfse', 'nfse_model' => 'nacional', 'issued_at' => '2026-12-27',
+        ], $this->actor->id, false);
+
+        $this->assertNotNull($document, (string) $service->getMessage());
+        $item = $document->items()->sole();
+        $this->assertNull($item->municipal_tax_code);
+        $this->assertNull($item->cnae_code);
+    }
+
+    public function test_rtc_compatibility_ignores_legacy_national_cst_changes(): void
+    {
+        $this->rtc();
+        $this->order($this->rtcService());
+        $this->profile->update(['nfse_nacional_cst_default' => '06']);
+        $resolver = app(InvoiceServiceCompatibilityService::class);
+        $before = $resolver->ensureCompatible($this->invoice->fresh(), '2027-01-10', 'nacional');
+
+        $this->profile->update(['nfse_nacional_cst_default' => '01']);
+        $after = $resolver->ensureCompatible($this->invoice->fresh(), '2027-01-10', 'nacional');
+
+        $this->assertArrayNotHasKey('national_cst', $before['signature']);
+        $this->assertSame('000', $before['signature']['cst']);
+        $this->assertSame($before, $after);
+    }
+
+    public function test_legacy_compatibility_still_uses_national_cst(): void
+    {
+        $this->order($this->service());
+        $this->profile->update(['nfse_nacional_cst_default' => '06']);
+
+        $compatibility = app(InvoiceServiceCompatibilityService::class)
+            ->ensureCompatible($this->invoice->fresh(), '2026-12-27', 'nacional');
+
+        $this->assertSame('06', $compatibility['signature']['national_cst']);
+    }
+
     private function rtc(): FiscalEffectiveRate
     {
         $this->invoice->update(['invoice_date' => '2027-01-10']);

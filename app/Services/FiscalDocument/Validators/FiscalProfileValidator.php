@@ -33,7 +33,7 @@ class FiscalProfileValidator
     }
 
     /**
-     * Valida que a natureza da operação possui CFOP configurado no Perfil Fiscal.
+     * Valida a configuração da operação no fluxo RTC.
      *
      * @throws ValidationException
      */
@@ -64,11 +64,9 @@ class FiscalProfileValidator
             return;
         }
 
-        if ($profile->getCfopForNature($operationNature) === null) {
-            throw ValidationException::withMessages([
-                'operation_nature' => "Não existe CFOP configurado para a operação \"{$operationNature}\" no Perfil Fiscal. Configure em Configurações > Perfil Fiscal.",
-            ]);
-        }
+        // O CFOP é configurado em Regras Fiscais. Não exigir também o cadastro
+        // legado no Perfil Fiscal: isso bloqueava operações com regras válidas.
+        // A determinação por item e as validações de emissão conferem o CFOP.
     }
 
     /**

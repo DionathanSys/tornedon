@@ -34,7 +34,7 @@ class FiscalProfileService
     }
 
     /**
-     * Get the default service CNAE code from the fiscal profile.
+     * Valor inicial editável para novos serviços; não é fallback da emissão.
      */
     public function getDefaultCnaeCode(?int $companyId = null): ?string
     {
@@ -44,13 +44,14 @@ class FiscalProfileService
     }
 
     /**
-     * Get the default municipal tax code from the fiscal profile.
+     * Valor inicial do item LC 116 para novos serviços; não é fallback da emissão.
+     * O segundo campo é mantido apenas para perfis com o padrão antigo cadastrado.
      */
     public function getDefaultMunicipalTaxCode(?int $companyId = null): ?string
     {
         $profile = $this->getFiscalProfile($companyId);
 
-        return $profile?->default_service_code;
+        return $profile?->default_service_code ?? $profile?->default_municipal_tax_code;
     }
 
     /**

@@ -101,6 +101,43 @@ class BuildNfseNacionalPayloadActionTest extends TestCase
         $this->assertSame('06', $payload['servico']['tributos_nacionais']['cst']);
     }
 
+    public function test_national_payload_uses_shared_profile_defaults_when_item_fields_are_missing(): void
+    {
+        $document = $this->createReadyDocument();
+        $document->update(['issued_at' => '2026-12-01', 'movement_at' => '2026-12-01']);
+        $document->company->fiscalProfile()->firstOrFail()->update([
+            'default_municipal_tax_code' => '140101',
+            'default_nbs_code' => '987654321',
+            'default_service_city_code' => '3550308',
+            'iss_rate_default' => 3.5,
+            'iss_withheld_default' => true,
+            'nfse_special_tax_regime' => '6',
+            'nfse_nacional_regime_apuracao' => '2',
+            'nfse_nacional_cst_default' => '06',
+            'default_nfse_additional_information' => 'Texto padrão do perfil.',
+        ]);
+        $document->items()->update([
+            'municipal_tax_code' => '140101',
+            'nbs_code' => null,
+            'iss_rate' => null,
+            'iss_withheld' => null,
+        ]);
+
+        $action = new BuildNfseNacionalPayloadAction;
+        $payload = $action->build($document->fresh());
+
+        $this->assertNotNull($payload, (string) $action->getMessage());
+        $this->assertSame('140101', $payload['servico']['codigo']);
+        $this->assertSame('987654321', $payload['servico']['codigo_nbs']);
+        $this->assertSame('3550308', $payload['servico']['endereco_local_prestacao']['codigo_municipio_prestacao']);
+        $this->assertSame(3.5, $payload['servico']['tributos_municipais']['aliquota_iss']);
+        $this->assertSame('1', $payload['servico']['tributos_municipais']['responsavel_retencao']);
+        $this->assertSame('6', $payload['regime_tributacao']);
+        $this->assertSame('2', $payload['regime_apuracao']);
+        $this->assertSame('06', $payload['servico']['tributos_nacionais']['cst']);
+        $this->assertSame('Texto padrão do perfil.', $payload['informacoes_complementares']);
+    }
+
     public function test_includes_regime_apuracao_when_configured(): void
     {
         $document = $this->createReadyDocument(regimeApuracao: '1');
@@ -359,17 +396,11 @@ class BuildNfseNacionalPayloadActionTest extends TestCase
         $this->assertNull($payload);
     }
 
-    public function test_fails_when_municipal_tax_code_empty(): void
+    public function test_fails_when_service_code_is_missing_even_with_profile_defaults(): void
     {
         $document = $this->createReadyDocument();
         $document->items()->update(['municipal_tax_code' => null]);
         $document->unsetRelation('items');
-
-        $profile = FiscalProfile::where('company_id', $document->company_id)->first();
-        $profile->update([
-            'default_municipal_tax_code' => null,
-        ]);
-        $document->unsetRelation('fiscalProfile');
 
         $action  = new BuildNfseNacionalPayloadAction();
         $payload = $action->build($document);

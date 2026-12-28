@@ -840,15 +840,13 @@ class InvoiceService
             isset($fiscalData['nfse_service_id']) ? (int) $fiscalData['nfse_service_id'] : null
         );
 
-        $municipalTaxCode = trim((string) ($selectedService?->municipal_tax_code ?? ''))
-            ?: $profile?->default_municipal_tax_code
-            ?: $profile?->default_service_code;
+        // LC 116 e CNAE do perfil são apenas defaults do cadastro de serviços.
+        $municipalTaxCode = trim((string) ($selectedService?->municipal_tax_code ?? '')) ?: null;
 
         $nbsCode = trim((string) ($selectedService?->nbs_code ?? ''))
             ?: $profile?->default_nbs_code;
 
-        $cnaeCode = trim((string) ($selectedService?->cnae_code ?? ''))
-            ?: $profile?->service_cnae_code;
+        $cnaeCode = trim((string) ($selectedService?->cnae_code ?? '')) ?: null;
 
         $issRate = $selectedService?->tax_rate ?? $profile?->iss_rate_default;
         $issExigibility = $selectedService?->iss_exigibility?->value;

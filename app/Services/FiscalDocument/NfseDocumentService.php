@@ -323,26 +323,9 @@ class NfseDocumentService
         }
     }
 
-    public static function getDefaultServiceCode(int $companyId): string
-    {
-        return FiscalProfile::query()->where('company_id', $companyId)->value('default_service_code');
-    }
-
-    public static function getDefaultMunicipalTaxCode(int $companyId): string
-    {
-        return FiscalProfile::query()->where('company_id', $companyId)->value('default_municipal_tax_code');
-    }
-
     public static function getDefaultNbsCode(int $companyId): string
     {
         return FiscalProfile::query()->where('company_id', $companyId)->value('default_nbs_code');
-    }
-
-    public static function getDefaultCnaeCode(int $companyId): string
-    {
-        $cnaeCode = FiscalProfile::query()->where('company_id', $companyId)->value('service_cnae_code');
-
-        return str_replace(['.', '-'], '', $cnaeCode ?? '');
     }
 
     private function persistActionError(FiscalDocument $doc, string $action, ?string $message, array $data = []): void

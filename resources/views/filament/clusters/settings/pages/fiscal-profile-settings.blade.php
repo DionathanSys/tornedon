@@ -76,7 +76,7 @@
 
         <div id="fiscal-profile-panel" role="tabpanel" aria-labelledby="fiscal-profile-tab" x-show="activeTab === 'profile'">
             <form wire:submit="save" class="fiscal-settings__stack">
-                <p class="fiscal-settings__copy">Defina o regime tributário e revise os impostos aplicáveis à empresa. As configurações de serviços ficam nas seções NFS-e / ISS e NFS-e Nacional.</p>
+                <p class="fiscal-settings__copy">Defina o regime tributário e revise os impostos aplicáveis à empresa. As configurações de serviços, ISS e emissão por DPS ficam reunidas na seção NFS-e Nacional.</p>
                 {{ $this->form }}
 
                 <div class="fiscal-settings__actions">
