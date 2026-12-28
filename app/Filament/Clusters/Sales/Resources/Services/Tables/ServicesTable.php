@@ -3,6 +3,7 @@
 namespace App\Filament\Clusters\Sales\Resources\Services\Tables;
 
 use App\Filament\Clusters\Sales\Resources\Services\Pages\Actions\DuplicateServiceAction;
+use App\Filament\Filters\FiscalPendingFilter;
 use Filament\Actions\CreateAction;
 use Filament\Actions\EditAction;
 use Filament\Support\Enums\Size;
@@ -101,6 +102,7 @@ class ServicesTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                FiscalPendingFilter::make('service'),
                 TernaryFilter::make('is_active')
                     ->label('Ativo')
                     ->boolean()

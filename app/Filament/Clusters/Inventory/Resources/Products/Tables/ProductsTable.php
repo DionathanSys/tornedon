@@ -4,6 +4,7 @@ namespace App\Filament\Clusters\Inventory\Resources\Products\Tables;
 
 use App\Enum\Product\Unit;
 use App\Enum\Requisition\Status;
+use App\Filament\Filters\FiscalPendingFilter;
 use App\Models\Product;
 use App\Services\Product\ProductPricingService;
 use App\Services\Product\ProductSalePriceService;
@@ -109,6 +110,7 @@ class ProductsTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                FiscalPendingFilter::make('product'),
                 Filter::make('no_recent_sales')->label('Sem vendas nos últimos 90 dias')
                     ->query(fn (Builder $query) => $query->whereDoesntHave('requisitionItems', fn (Builder $items) => $items->whereHas('requisition', fn (Builder $sales) => $sales->where('sale_date', '>=', today()->subDays(90))->whereIn('status', [Status::CLOSED->value, Status::INVOICED->value])))),
                 TernaryFilter::make('missing_cost')->label('Sem custo médio')->queries(

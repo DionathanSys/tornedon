@@ -2,7 +2,7 @@
 
 ## Ponto de entrada
 
-No painel administrativo, abrir **Configurações → Preparação fiscal 2027**. A página exige `settings.manage`, vínculo ativo e usuário/empresa ativos. Selecionar uma data a partir de 01/01/2027 e clicar em **Consultar preparação**. A data inicial sugerida é apenas uma referência de consulta, não uma vigência gravada.
+No painel administrativo, abrir **Configurações → Preparação fiscal 2027**. A página exige `settings.manage`, vínculo ativo e usuário/empresa ativos. O diagnóstico inicial consulta 01/01/2027 automaticamente. Para outra data a partir dessa, clicar em **Atualizar diagnóstico**. A referência não grava vigências. O percentual mede apenas enquadramentos resolvidos. **Revisar pendências** abre o catálogo autorizado com filtro pela data consultada.
 
 O relatório é um inventário somente leitura:
 

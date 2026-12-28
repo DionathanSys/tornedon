@@ -43,6 +43,7 @@ final class FiscalCompanyPreparationService
             'date' => $date,
             'profile' => $profile !== null,
             'regime' => $period?->ibs_cbs_regime->description(),
+            'regime_valid' => $profile && $period && $period->fiscal_profile_id === $profile->id,
             'configuration_issues' => [],
             'defaults' => [],
             'catalogs' => [],
@@ -72,45 +73,8 @@ final class FiscalCompanyPreparationService
             $report['defaults'][] = ['activity' => $activity->label(), 'category' => $message];
         }
 
-        foreach (['product' => Product::class, 'service' => Service::class] as $type => $model) {
-            $summary = ['total' => 0, 'resolved' => 0, 'profile' => 0, 'item' => 0, 'issues' => [], 'rate_reviews' => []];
-            $query = $model::whereBelongsTo($company)->where('is_active', true);
-            if ($type === 'product') {
-                $query->where('is_invoiceable', true);
-            }
-            $query->chunkById(500, function ($records) use ($company, $day, $type, &$summary) {
-                $document = new FiscalDocument(['company_id' => $company->id, 'document_type' => $type === 'product' ? 'nfe' : 'nfse',
-                    'issued_at' => $day, 'service_provided_at' => $day]);
-                $document->setRelation('company', $company);
-                $items = $records->map(fn ($record) => new FiscalDocumentItem([$type.'_id' => $record->id]));
-                $data = new FiscalResolutionData($document, $items);
-                $rates = $data->rates->filter(fn ($rate) => $rate->valid_from->toDateString() <= $day->toDateString()
-                    && ($rate->valid_until === null || $rate->valid_until->toDateString() >= $day->toDateString()))
-                    ->groupBy('fiscal_revenue_category_id');
-                foreach ($records as $record) {
-                    $summary['total']++;
-                    try {
-                        $resolved = app(FiscalRevenueCategoryResolver::class)->resolve($company, $record, date: $day, data: $data);
-                        $summary['resolved']++;
-                        $summary[$resolved['source']]++;
-                        $category = $resolved['category'];
-                        $matches = $rates->get($category->id, collect());
-                        $fields = $data->period?->ibs_cbs_regime === IbsCbsRegime::SIMPLES_DAS
-                            ? ['ibs_rate', 'cbs_rate'] : ['ibs_state_rate', 'ibs_city_rate', 'cbs_rate'];
-                        if ($matches->count() !== 1 || collect($fields)->contains(fn ($field) => $matches->first()?->{$field} === null)) {
-                            // An exempt/no-calculation rule may legitimately need no percentage.
-                            $summary['rate_reviews'][$category->id] = $category->code.' — '.$category->name;
-                        }
-                    } catch (ValidationException $exception) {
-                        foreach ($exception->errors() as $messages) {
-                            foreach ($messages as $message) {
-                                $summary['issues'][$message] = ($summary['issues'][$message] ?? 0) + 1;
-                            }
-                        }
-                    }
-                }
-            });
-            $report['catalogs'][$type] = $summary;
+        foreach (['product', 'service'] as $type) {
+            $report['catalogs'][$type] = $this->catalog($company, $day, $type);
         }
         foreach (['nfe', 'nfse'] as $type) {
             $report['rules'][$type] = FiscalRule::whereBelongsTo($company)->where('fiscal_profile_id', $profile?->id)
@@ -121,5 +85,66 @@ final class FiscalCompanyPreparationService
         }
 
         return $report;
+    }
+
+    public function pendingIds(Company $company, User $actor, string $date, string $type): array
+    {
+        abort_unless($this->canInspect($company, $actor), 403);
+        Validator::make(compact('date', 'type'), [
+            'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:2027-01-01'],
+            'type' => ['required', 'in:product,service'],
+        ])->validate();
+
+        return $this->catalog($company, CarbonImmutable::parse($date), $type, true)['pending'];
+    }
+
+    private function catalog(Company $company, CarbonImmutable $day, string $type, bool $collectIds = false): array
+    {
+        $model = $type === 'product' ? Product::class : Service::class;
+        $summary = ['total' => 0, 'resolved' => 0, 'profile' => 0, 'item' => 0, 'issues' => [], 'rate_reviews' => []];
+        if ($collectIds) {
+            $summary['pending'] = [];
+        }
+        $query = $model::whereBelongsTo($company)->where('is_active', true);
+        if ($type === 'product') {
+            $query->where('is_invoiceable', true);
+        }
+        $query->chunkById(500, function ($records) use ($company, $day, $type, &$summary) {
+            $document = new FiscalDocument(['company_id' => $company->id, 'document_type' => $type === 'product' ? 'nfe' : 'nfse',
+                'issued_at' => $day, 'service_provided_at' => $day]);
+            $document->setRelation('company', $company);
+            $items = $records->map(fn ($record) => new FiscalDocumentItem([$type.'_id' => $record->id]));
+            $data = new FiscalResolutionData($document, $items);
+            $rates = $data->rates->filter(fn ($rate) => $rate->valid_from->toDateString() <= $day->toDateString()
+                && ($rate->valid_until === null || $rate->valid_until->toDateString() >= $day->toDateString()))
+                ->groupBy('fiscal_revenue_category_id');
+            foreach ($records as $record) {
+                $summary['total']++;
+                try {
+                    $resolved = app(FiscalRevenueCategoryResolver::class)->resolve($company, $record, date: $day, data: $data);
+                    $summary['resolved']++;
+                    $summary[$resolved['source']]++;
+                    $category = $resolved['category'];
+                    $matches = $rates->get($category->id, collect());
+                    $fields = $data->period?->ibs_cbs_regime === IbsCbsRegime::SIMPLES_DAS
+                        ? ['ibs_rate', 'cbs_rate'] : ['ibs_state_rate', 'ibs_city_rate', 'cbs_rate'];
+                    if ($matches->count() !== 1 || collect($fields)->contains(fn ($field) => $matches->first()?->{$field} === null)) {
+                        // An exempt/no-calculation rule may legitimately need no percentage.
+                        $summary['rate_reviews'][$category->id] = $category->code.' — '.$category->name;
+                    }
+                } catch (ValidationException $exception) {
+                    if (isset($summary['pending'])) {
+                        $summary['pending'][] = $record->getKey();
+                    }
+                    foreach ($exception->errors() as $messages) {
+                        foreach ($messages as $message) {
+                            $summary['issues'][$message] = ($summary['issues'][$message] ?? 0) + 1;
+                        }
+                    }
+                }
+            }
+        });
+
+        return $summary;
     }
 }

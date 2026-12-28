@@ -4,6 +4,7 @@ namespace Tests\Feature\Services\Fiscal;
 
 use App\Enum\Tax\FiscalActivity;
 use App\Enum\Tax\TaxRegime;
+use App\Filament\Clusters\Inventory\Resources\Products\Pages\ListProducts;
 use App\Filament\Clusters\Settings\Pages\FiscalPreparationPage;
 use App\Models\Company;
 use App\Models\Product;
@@ -158,17 +159,27 @@ class FiscalCompanyPreparationTest extends TestCase
         $this->inspect('2026-12-31');
     }
 
-    public function test_page_requires_explicit_inspection_and_escapes_catalog_text(): void
+    public function test_pending_link_filters_out_non_invoiceable_products(): void
+    {
+        $pending = $this->product();
+        $excluded = $this->product('P2', ['is_invoiceable' => false]);
+        Livewire::test(FiscalPreparationPage::class)->assertSee('Revisar pendências');
+        Livewire::withQueryParams(['filters' => ['fiscal_pending' => ['date' => '2027-01-01']]])
+            ->test(ListProducts::class)->assertCanSeeTableRecords([$pending])->assertCanNotSeeTableRecords([$excluded]);
+    }
+
+    public function test_page_inspects_on_open_escapes_catalog_text_and_refreshes_by_date(): void
     {
         $this->assertContains(FiscalPreparationPage::class, Filament::getPanel('admin')->getPages());
         $this->product();
         $this->configure('<script>alert(1)</script>');
-        Livewire::test(FiscalPreparationPage::class)->assertSet('report', null)
-            ->set('data.date', '2027-01-01')->call('inspect')->assertHasNoErrors()
+        Livewire::test(FiscalPreparationPage::class)->assertSet('report.date', '2027-01-01')
             ->assertSet('report.catalogs.product.resolved', 1)
             ->assertSee('&lt;script&gt;alert(1)&lt;/script&gt;', false)
             ->assertDontSee('<script>alert(1)</script>', false)
-            ->assertSee('Este inventário não calcula impostos nem certifica emissão.');
+            ->assertSee('Este inventário não calcula impostos nem certifica emissão.')
+            ->set('data.date', '2027-02-01')->call('inspect')->assertHasNoErrors()
+            ->assertSee('01/02/2027')->assertSet('report.regime_valid', false);
     }
 
     public function test_service_exception_is_resolved_separately_without_copying_product_defaults(): void

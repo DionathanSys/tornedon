@@ -42,16 +42,16 @@ class FiscalPreparationPage extends Page
             && app(FiscalCompanyPreparationService::class)->canInspect($company, $actor);
     }
 
-    public function mount(): void
+    public function mount(FiscalCompanyPreparationService $service): void
     {
         $this->form->fill(['date' => '2027-01-01']);
+        $this->inspect($service);
     }
 
     public function form(Schema $schema): Schema
     {
         return $schema->statePath('data')->components([
-            DatePicker::make('date')->label('Data para verificar os cadastros')->required()->minDate('2027-01-01')
-                ->helperText('Esta data consulta vigências; não define datas de emissão, competência ou prestação.'),
+            DatePicker::make('date')->label('Data de referência')->required()->minDate('2027-01-01'),
         ]);
     }
 
