@@ -71,21 +71,28 @@ class FiscalRevenueSettingsPage extends Page
 
     public function categoryForm(Schema $schema): Schema
     {
-        return $schema->statePath('categoryData')->columns(2)->components([
-            TextInput::make('code')->label('Código')->required()->maxLength(30),
-            TextInput::make('name')->label('Nome')->required()->maxLength(120),
-            Select::make('item_type')->label('Aplicação')->required()->live()
-                ->options(['product' => 'Produtos', 'service' => 'Serviços']),
+        return $schema->statePath('categoryData')->columns(['default' => 1, 'md' => 12])->components([
+            TextInput::make('code')->label('Código')->required()->maxLength(30)
+                ->columnSpan(['md' => 3]),
+            TextInput::make('name')->label('Nome')->required()->maxLength(120)
+                ->columnSpan(['md' => 9]),
+            Select::make('item_type')->label('Aplicação')->native(false)->required()->live()
+                ->options(['product' => 'Produtos', 'service' => 'Serviços'])
+                ->columnSpan(['md' => 3]),
             TextInput::make('activity_type')->label('Atividade')->required()->maxLength(60)
-                ->datalist(['Revenda', 'Fabricação própria', 'Fabricação sob encomenda', 'Prestação de serviços']),
-            Select::make('activity_scope')->label('Aplicação fiscal permitida')
+                ->datalist(['Revenda', 'Fabricação própria', 'Fabricação sob encomenda', 'Prestação de serviços'])
+                ->columnSpan(['md' => 9]),
+            Select::make('activity_scope')->label('Aplicação fiscal permitida')->native(false)
                 ->options(fn (Get $get) => FiscalActivity::options($get('item_type') ?? ''))
-                ->placeholder('Qualquer atividade deste tipo')->nullable()->columnSpanFull(),
-            Select::make('simples_annex')->label('Anexo do Simples')->options(collect(['I', 'II', 'III', 'IV', 'V'])->mapWithKeys(fn ($v) => [$v => $v])->all()),
+                ->placeholder('Qualquer atividade deste tipo')->nullable()->columnSpan(['md' => 6]),
+            Select::make('simples_annex')->label('Anexo do Simples')->native(false)
+                ->options(collect(['I', 'II', 'III', 'IV', 'V'])->mapWithKeys(fn ($v) => [$v => $v])->all())
+                ->columnSpan(['md' => 3]),
             TextInput::make('simples_activity_code')->label('Código da atividade (cAtvSN)')->maxLength(4)
+                ->columnSpan(['md' => 3])
                 ->visible(fn (Get $get) => $get('item_type') === 'service'),
             Textarea::make('description')->label('Orientações da contabilidade')->rows(2)->maxLength(1000)->columnSpanFull(),
-            Toggle::make('is_active')->label('Ativo')->default(true),
+            Toggle::make('is_active')->label('Ativo')->default(true)->columnSpanFull(),
         ]);
     }
 
@@ -113,7 +120,7 @@ class FiscalRevenueSettingsPage extends Page
         }
 
         return $schema->statePath('rateData')->columns(2)->components([
-            Select::make('fiscal_regime_period_id')->label('Vigência do regime')->required()->live()->columnSpanFull()
+            Select::make('fiscal_regime_period_id')->label('Vigência do regime')->native(false)->required()->live()->columnSpanFull()
                 ->disabled(fn () => $this->rateId !== null)->dehydrated()
                 ->options(fn () => $this->periods->mapWithKeys(fn ($period) => [$period->id => $period->valid_from->format('d/m/Y').' a '.($period->valid_until?->format('d/m/Y') ?? 'sem término').' · '.$period->ibs_cbs_regime->description()])->all()),
             DatePicker::make('valid_from')->label('Início da aplicação')->required(),
