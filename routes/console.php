@@ -47,6 +47,8 @@ Schedule::command('sefaz:dfe-sync-dispatch')
     ->withoutOverlapping()
     ->description('Despacha a sincronização assíncrona de DF-e recebidos por empresa');
 
+Schedule::command('certificates:alert-expiry')->dailyAt('08:00')->withoutOverlapping();
+
 Schedule::command('fiscal-document-xml-exports:prune-expired')
     ->hourly()
     ->withoutOverlapping()

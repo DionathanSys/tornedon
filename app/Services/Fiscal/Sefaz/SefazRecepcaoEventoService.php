@@ -7,7 +7,6 @@ use App\Services\Fiscal\NfeConfigService;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
-use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class SefazRecepcaoEventoService
@@ -58,7 +57,7 @@ class SefazRecepcaoEventoService
         $responseXml = $this->sendSoapRequest(
             endpoint: $this->resolveEndpoint($environment),
             requestXml: $requestXml,
-            certificatePem: $certificate['certificate_pem'],
+            certificatePem: $certificate['certificate_pem'].(! empty($certificate['chain_pem']) ? "\n".$certificate['chain_pem'] : ''),
             privateKeyPem: $certificate['private_key_pem'],
         );
 
@@ -161,59 +160,8 @@ class SefazRecepcaoEventoService
         string $certificatePem,
         string $privateKeyPem,
     ): string {
-        $certFile = tempnam(sys_get_temp_dir(), 'sefaz_event_cert_');
-        $keyFile = tempnam(sys_get_temp_dir(), 'sefaz_event_key_');
-
-        if ($certFile === false || $keyFile === false) {
-            throw new RuntimeException('Não foi possível preparar arquivos temporários para a manifestação DF-e.');
-        }
-
-        file_put_contents($certFile, $certificatePem);
-        file_put_contents($keyFile, $privateKeyPem);
-
-        $curl = curl_init($endpoint);
-
-        curl_setopt_array($curl, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/soap+xml; charset=utf-8; action="'.self::SOAP_ACTION.'"',
-                'Content-Length: '.strlen($requestXml),
-            ],
-            CURLOPT_POSTFIELDS => $requestXml,
-            CURLOPT_SSLCERT => $certFile,
-            CURLOPT_SSLCERTTYPE => 'PEM',
-            CURLOPT_SSLKEY => $keyFile,
-            CURLOPT_SSLKEYTYPE => 'PEM',
-            CURLOPT_CONNECTTIMEOUT => 20,
-            CURLOPT_TIMEOUT => 60,
-            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-        ]);
-
-        $response = curl_exec($curl);
-        $errorMessage = curl_error($curl);
-        $httpCode = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        curl_close($curl);
-
-        @unlink($certFile);
-        @unlink($keyFile);
-
-        if ($response === false) {
-            throw new RuntimeException('Falha técnica ao manifestar DF-e na SEFAZ: '.$errorMessage);
-        }
-
-        if ($httpCode >= 400) {
-            Log::error('SefazRecepcaoEventoService: resposta HTTP de erro na manifestacao DF-e', [
-                'endpoint' => $endpoint,
-                'http_code' => $httpCode,
-                'response_excerpt' => is_string($response) ? mb_substr(trim($response), 0, 1000) : null,
-                'request_excerpt' => mb_substr($requestXml, 0, 1000),
-            ]);
-
-            throw new RuntimeException("A SEFAZ respondeu com HTTP {$httpCode} na manifestação DF-e.");
-        }
-
-        return $response;
+        return app(SefazMtlsTransport::class)->send($endpoint, $requestXml, $certificatePem, $privateKeyPem,
+            'application/soap+xml; charset=utf-8; action="'.self::SOAP_ACTION.'"');
     }
 
     private function buildSignatureXml(

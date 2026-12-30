@@ -6,7 +6,6 @@ use App\Filament\Clusters\Settings\Pages\NfeSettingsPage;
 use App\Models\Company;
 use App\Models\CompanyPreference;
 use App\Models\User;
-use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionResult;
 use App\Services\Fiscal\Sefaz\SefazDfeDistributionService;
@@ -26,7 +25,7 @@ class NfeSettingsPageTest extends TestCase
     {
         parent::setUp();
 
-        $compiledPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tornedon-views-test-' . Str::uuid();
+        $compiledPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'tornedon-views-test-'.Str::uuid();
         File::ensureDirectoryExists($compiledPath);
 
         config(['view.compiled' => $compiledPath]);
@@ -38,17 +37,23 @@ class NfeSettingsPageTest extends TestCase
         $cachePath->setValue($bladeCompiler, $compiledPath);
     }
 
-    public function test_page_saves_sefaz_a1_password_preference(): void
+    public function test_page_does_not_expose_or_update_legacy_password_and_does_not_echo_tokens(): void
     {
         [, $company] = $this->createAuthenticatedTenant();
 
+        CompanyPreference::set('sefaz.a1_password', 'original-secret', $company->id);
+        CompanyPreference::set('integranotas.token_producao', 'existing-token', $company->id);
+
         Livewire::test(NfeSettingsPage::class)
+            ->assertSet('data.token_producao', '')
+            ->assertDontSee('existing-token')
+            ->assertDontSee('original-secret')
             ->set('data.sefaz_a1_password', 'senha-sefaz')
             ->call('save');
 
         $this->assertSame(
-            'senha-sefaz',
-            CompanyPreference::get(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, $company->id),
+            'original-secret',
+            CompanyPreference::get('sefaz.a1_password', $company->id),
         );
     }
 
@@ -130,7 +135,7 @@ class NfeSettingsPageTest extends TestCase
         $user = User::factory()->create();
 
         $company = Company::query()->create([
-            'name' => 'Empresa SEFAZ ' . Str::uuid(),
+            'name' => 'Empresa SEFAZ '.Str::uuid(),
             'document_number' => '12345678000199',
             'address' => ['city' => 'Sao Paulo', 'state' => 'SP'],
             'email' => 'empresa-sefaz@example.com',

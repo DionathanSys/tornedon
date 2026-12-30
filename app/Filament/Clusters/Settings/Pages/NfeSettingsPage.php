@@ -4,10 +4,10 @@ namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Enum\FiscalDocument\NfseModel;
 use App\Filament\Clusters\Settings\SettingsCluster;
+use App\Filament\Concerns\AuthorizesCompanyPermission;
 use App\Models\CompanyPreference;
 use App\Services\Fiscal\NfeConfigService;
 use App\Services\Fiscal\NfseConfigService;
-use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
 use App\Services\Fiscal\Sefaz\DTO\DfeDistributionResult;
 use App\Services\Fiscal\Sefaz\SefazDfeDistributionService;
@@ -62,23 +62,22 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
         return static::rolePageAllowed();
     }
 
-    use \App\Filament\Concerns\AuthorizesCompanyPermission;
+    use AuthorizesCompanyPermission;
 
     public function mount(): void
     {
         $companyId = Filament::getTenant()?->id;
 
         $this->form->fill([
-            'token_producao' => CompanyPreference::get('integranotas.token_producao', $companyId),
-            'token_homologacao' => CompanyPreference::get('integranotas.token_homologacao', $companyId),
+            'token_producao' => '',
+            'token_homologacao' => '',
             'ambiente' => (string) (CompanyPreference::get('integranotas.ambiente', $companyId) ?? NfeConfigService::AMBIENTE_HOMOLOGACAO),
             'serie_padrao' => CompanyPreference::get('integranotas.serie_padrao', $companyId) ?? '1',
             'nfse_serie_padrao' => CompanyPreference::get('integranotas.nfse_serie_padrao', $companyId) ?? '1',
             'nfse_modelo_padrao' => CompanyPreference::get('integranotas.nfse_modelo_padrao', $companyId) ?? NfseModel::MUNICIPAL->value,
             'nfse_municipal_city_code' => CompanyPreference::get('integranotas.nfse_municipal_city_code', $companyId),
             'nfse_ipm_regime_tributacao' => CompanyPreference::get('integranotas.nfse_ipm_regime_tributacao', $companyId) ?? '0',
-            'webhook_secret' => CompanyPreference::get('integranotas.webhook_secret', $companyId),
-            'sefaz_a1_password' => CompanyPreference::get(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, $companyId),
+            'webhook_secret' => '',
         ]);
 
     }
@@ -373,7 +372,7 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
                             ->password()
                             ->revealable()
                             ->maxLength(1000)
-                            ->helperText('Token do ambiente de testes.')
+                            ->helperText('Informe somente para substituir o token de testes. Em branco preserva o existente.')
                             ->columnSpan(['md' => 2]),
 
                         Forms\Components\TextInput::make('token_producao')
@@ -381,7 +380,7 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
                             ->password()
                             ->revealable()
                             ->maxLength(1000)
-                            ->helperText('Token do ambiente de produção. Mantenha em segredo.')
+                            ->helperText('Informe somente para substituir o token de produção. Em branco preserva o existente.')
                             ->columnSpan(['md' => 2]),
                     ])
                     ->columns(['md' => 2])
@@ -421,21 +420,6 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
                     ])
                     ->collapsible(),
 
-                Section::make('Consulta DF-e via SEFAZ')
-                    ->description('Configurações usadas exclusivamente para consultar NF-e recebidas diretamente no Ambiente Nacional.')
-                    ->icon('heroicon-o-shield-check')
-                    ->schema([
-                        Forms\Components\TextInput::make('sefaz_a1_password')
-                            ->label('Senha do certificado A1')
-                            ->password()
-                            ->revealable()
-                            ->maxLength(255)
-                            ->helperText('Senha do arquivo A1 vinculado à empresa para autenticação mútua TLS na SEFAZ.')
-                            ->columnSpanFull(),
-                    ])
-                    ->columns(['md' => 2])
-                    ->collapsible(),
-
                 Section::make('Webhook')
                     ->description('A IntegraNotas enviará notificações ao endpoint POST /webhook/nfe após processar cada NF-e.')
                     ->icon('heroicon-o-arrow-path')
@@ -445,7 +429,7 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
                             ->password()
                             ->revealable()
                             ->maxLength(255)
-                            ->helperText('Valor que a IntegraNotas enviará no campo "signature". Deixe em branco para desabilitar a validação.')
+                            ->helperText('Valor enviado pela IntegraNotas no campo "signature". Em branco preserva o segredo existente.')
                             ->columnSpan(['md' => 2]),
 
                         TextEntry::make('webhook_url')
@@ -480,13 +464,13 @@ class NfeSettingsPage extends Page implements Forms\Contracts\HasForms
             CompanyPreference::set('integranotas.token_producao', $data['token_producao'], $companyId);
         }
 
-        if (isset($data['webhook_secret'])) {
+        if (! empty($data['webhook_secret'])) {
             CompanyPreference::set('integranotas.webhook_secret', $data['webhook_secret'], $companyId);
         }
 
-        if (isset($data['sefaz_a1_password'])) {
-            CompanyPreference::set(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, (string) $data['sefaz_a1_password'], $companyId);
-        }
+        $this->data['token_producao'] = '';
+        $this->data['token_homologacao'] = '';
+        $this->data['webhook_secret'] = '';
 
         Notification::make()
             ->title('Configurações NF-e salvas com sucesso!')

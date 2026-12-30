@@ -30,6 +30,18 @@ return [
 
     'disks' => [
 
+        'private-uploads' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private-uploads'),
+            'serve' => false,
+            'visibility' => 'private',
+            'permissions' => [
+                'file' => ['public' => 0600, 'private' => 0600],
+                'dir' => ['public' => 0700, 'private' => 0700],
+            ],
+            'throw' => true,
+        ],
+
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),

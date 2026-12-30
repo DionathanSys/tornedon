@@ -4,8 +4,8 @@ namespace App\Console\Commands;
 
 use App\Jobs\SyncSefazDistributionCompanyJob;
 use App\Models\Company;
+use App\Models\CompanyDigitalCertificate;
 use App\Models\CompanyPreference;
-use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\SefazDfeSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -22,13 +22,13 @@ class DispatchSefazDfeSyncCommand extends Command
         $companies = Company::query()
             ->where('is_active', true)
             ->whereNotNull('document_number')
-            ->whereNotNull('certificate')
+            ->whereNotNull('active_digital_certificate_id')
             ->get();
 
         $dispatched = 0;
 
         foreach ($companies as $company) {
-            Log::info('Company: ' . $company->name, [
+            Log::info('Company: '.$company->name, [
                 'isEligible' => $this->isEligible($company),
                 'lastStatusCode' => CompanyPreference::get(SefazDfeSyncService::LAST_STATUS_CODE_KEY, $company->id),
                 'lastRunAt' => CompanyPreference::get(SefazDfeSyncService::LAST_RUN_AT_KEY, $company->id),
@@ -48,9 +48,9 @@ class DispatchSefazDfeSyncCommand extends Command
 
     private function isEligible(Company $company): bool
     {
-        $passwordPreference = CompanyPreference::get(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, $company->id, '');
-        $password = (string) (is_array($passwordPreference) ? ($passwordPreference['value'] ?? '') : ($passwordPreference ?? ''));
-        if ($password === '') {
+        if (! config('digital-certificates.enabled') || ! CompanyDigitalCertificate::where('company_id', $company->id)
+            ->whereKey($company->active_digital_certificate_id)->where('status', 'active')
+            ->where('valid_from', '<=', now())->where('valid_until', '>', now())->exists()) {
             return false;
         }
 

@@ -3,6 +3,7 @@
 namespace Tests\Unit\Services\Fiscal\Sefaz;
 
 use App\Models\Company;
+use App\Services\Fiscal\Certificates\CertificateDocument;
 use App\Services\Fiscal\NfeConfigService;
 use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\SefazDfeDistributionService;
@@ -220,32 +221,14 @@ XML;
         $this->assertCount(0, $result->documents);
     }
 
-    public function test_certificate_service_extracts_company_document_from_non_serial_fields(): void
+    public function test_certificate_document_does_not_accept_a_document_in_arbitrary_text(): void
     {
-        $service = app(CompanySefazCertificateService::class);
-
-        $document = $service->extractCertificateDocument([
-            'subject' => [
-                'CN' => 'LF MECANICA E AUTO PECAS LTDA:65102068000127',
-            ],
-            'name' => '/C=BR/O=ICP-Brasil/CN=LF MECANICA E AUTO PECAS LTDA:65102068000127',
-        ], '65102068000127');
-
-        $this->assertSame('65102068000127', $document);
+        $this->assertNull(app(CertificateDocument::class)->cnpj('CN=EMPRESA:65102068000127'));
     }
 
     public function test_certificate_service_returns_null_when_document_cannot_be_identified(): void
     {
-        $service = app(CompanySefazCertificateService::class);
-
-        $document = $service->extractCertificateDocument([
-            'subject' => [
-                'CN' => 'LF MECANICA E AUTO PECAS LTDA',
-            ],
-            'name' => '/C=BR/O=ICP-Brasil/CN=LF MECANICA E AUTO PECAS LTDA',
-        ], '65102068000127');
-
-        $this->assertNull($document);
+        $this->assertNull(app(CertificateDocument::class)->cnpj(''));
     }
 
     /**

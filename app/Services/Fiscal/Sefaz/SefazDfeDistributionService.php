@@ -41,7 +41,7 @@ class SefazDfeDistributionService
         $responseXml = $this->sendSoapRequest(
             $this->resolveEndpoint($environment),
             $requestXml,
-            $certificate['certificate_pem'],
+            $certificate['certificate_pem'].(! empty($certificate['chain_pem']) ? "\n".$certificate['chain_pem'] : ''),
             $certificate['private_key_pem'],
         );
 
@@ -175,53 +175,8 @@ class SefazDfeDistributionService
         string $certificatePem,
         string $privateKeyPem,
     ): string {
-        $certFile = tempnam(sys_get_temp_dir(), 'sefaz_cert_');
-        $keyFile = tempnam(sys_get_temp_dir(), 'sefaz_key_');
-
-        if ($certFile === false || $keyFile === false) {
-            throw new RuntimeException('Não foi possível preparar arquivos temporários para o certificado A1.');
-        }
-
-        file_put_contents($certFile, $certificatePem);
-        file_put_contents($keyFile, $privateKeyPem);
-
-        $curl = curl_init($endpoint);
-
-        curl_setopt_array($curl, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: text/xml; charset=utf-8',
-                'SOAPAction: "'.self::SOAP_ACTION.'"',
-                'Content-Length: '.strlen($requestXml),
-            ],
-            CURLOPT_POSTFIELDS => $requestXml,
-            CURLOPT_SSLCERT => $certFile,
-            CURLOPT_SSLCERTTYPE => 'PEM',
-            CURLOPT_SSLKEY => $keyFile,
-            CURLOPT_SSLKEYTYPE => 'PEM',
-            CURLOPT_CONNECTTIMEOUT => 20,
-            CURLOPT_TIMEOUT => 60,
-            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-        ]);
-
-        $response = curl_exec($curl);
-        $errorMessage = curl_error($curl);
-        $httpCode = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        curl_close($curl);
-
-        @unlink($certFile);
-        @unlink($keyFile);
-
-        if ($response === false) {
-            throw new RuntimeException('Falha técnica ao consultar DF-e na SEFAZ: '.$errorMessage);
-        }
-
-        if ($httpCode >= 400) {
-            throw new RuntimeException("A SEFAZ respondeu com HTTP {$httpCode} na consulta DF-e.");
-        }
-
-        return $response;
+        return app(SefazMtlsTransport::class)->send($endpoint, $requestXml, $certificatePem, $privateKeyPem,
+            'text/xml; charset=utf-8', self::SOAP_ACTION);
     }
 
     private function resolveEndpoint(int $environment): string

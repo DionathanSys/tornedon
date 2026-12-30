@@ -3,27 +3,48 @@
 namespace App\Filament\Clusters\Settings\Pages;
 
 use App\Filament\Clusters\Settings\SettingsCluster;
+use App\Filament\Concerns\AuthorizesCompanyPermission;
 use App\Models\Company;
-use App\Services\Company\CompanyCertificateStorageService;
+use App\Models\CompanyDigitalCertificate;
 use App\Services\Company\CompanyLogoStorageService;
+use App\Services\Fiscal\Certificates\CertificateException;
+use App\Services\Fiscal\Certificates\DigitalCertificateAccess;
+use App\Services\Fiscal\Certificates\DigitalCertificateRotation;
+use App\Services\Fiscal\Certificates\IntegranotasCertificateClient;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use UnitEnum;
 
 class CompanySettings extends Page implements Forms\Contracts\HasForms
 {
+    use AuthorizesCompanyPermission {
+        rolePageAllowed as protected canEditCompany;
+    }
     use Forms\Concerns\InteractsWithForms;
-    use \App\Filament\Concerns\AuthorizesCompanyPermission;
+
+    protected static function rolePageAllowed(): bool
+    {
+        return static::canEditCompany() || app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows();
+    }
+
+    public function canSaveCompany(): bool
+    {
+        return static::canEditCompany();
+    }
 
     protected static function rolePagePermission(): string
     {
@@ -63,7 +84,6 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
             'phone' => $company->phone,
             'document_number' => $company->document_number,
             'logo_path' => $company->logo_path ? [$company->logo_path] : [],
-            'certificate' => $company->certificate ? [$company->certificate] : [],
         ]);
     }
 
@@ -72,6 +92,7 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
         return $schema
             ->schema([
                 Section::make('Logo da Empresa')
+                    ->visible(fn () => static::canEditCompany())
                     ->description('Imagem exibida nos documentos PDF gerados pelo sistema.')
                     ->icon('heroicon-o-photo')
                     ->schema([
@@ -124,6 +145,7 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
                     ]),
 
                 Section::make('Dados da Empresa')
+                    ->visible(fn () => static::canEditCompany())
                     ->description('Informações básicas exibidas nos documentos.')
                     ->icon('heroicon-o-identification')
                     ->schema([
@@ -146,28 +168,11 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
                     ->columns(['md' => 2, 'lg' => 2]),
 
                 Section::make('Certificado Digital')
-                    ->description('Arquivo A1 (.pfx ou .p12) usado para consultar DF-e diretamente na SEFAZ.')
+                    ->description('Gestão única do A1 para IntegraNotas, consulta DF-e e manifestações diretas na SEFAZ. Utilize a ação Atualizar certificado digital no topo da página.')
                     ->icon('heroicon-o-shield-check')
+                    ->visible(fn () => app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows())
                     ->schema([
-                        Forms\Components\FileUpload::make('certificate')
-                            ->label('Certificado A1')
-                            ->disk('local')
-                            ->directory(fn () => 'certificates/'.(Filament::getTenant()?->id ?? 'tmp'))
-                            ->acceptedFileTypes([
-                                'application/x-pkcs12',
-                                'application/x-pkcs7-certificates',
-                                'application/octet-stream',
-                            ])
-                            ->maxSize(5120)
-                            ->downloadable()
-                            ->openable()
-                            ->previewable(false)
-                            ->getUploadedFileNameForStorageUsing(
-                                fn (TemporaryUploadedFile $file): string => 'certificate_'.now()->format('YmdHis').'.'.strtolower($file->getClientOriginalExtension() ?: 'pfx')
-                            )
-                            ->helperText('Envie um arquivo .pfx ou .p12. A senha do certificado é configurada na tela "Configurações NF-e".')
-                            ->columnSpanFull()
-                            ->rules(['extensions:pfx,p12']),
+                        TextEntry::make('certificate_status')->label('Situação')->state(fn () => $this->certificateStatus()),
                     ])
                     ->columns(['md' => 2, 'lg' => 2]),
             ])
@@ -176,6 +181,7 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
 
     public function save(): void
     {
+        abort_unless(static::canEditCompany(), 403);
         /** @var Company|null $company */
         $company = Filament::getTenant();
 
@@ -193,33 +199,16 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
 
         try {
             $logoService = app(CompanyLogoStorageService::class);
-            $certificateService = app(CompanyCertificateStorageService::class);
             $newLogoPath = is_array($data['logo_path']) ? (reset($data['logo_path']) ?: null) : ($data['logo_path'] ?: null);
-            $newCertificatePath = is_array($data['certificate'] ?? null) ? (reset($data['certificate']) ?: null) : ($data['certificate'] ?? null);
             $documentNumber = $this->normalizeDocumentNumber($data['document_number'] ?? null);
-            $certificateChanged = $newCertificatePath !== $company->certificate;
 
             Log::info('CompanySettings: salvando configuracoes da empresa', [
                 'company_id' => $company->id,
                 'user_id' => Auth::id(),
-                'certificate_changed' => $certificateChanged,
-                'current_certificate' => $this->describeCertificatePath($company->certificate),
-                'new_certificate' => $this->describeCertificatePath($newCertificatePath),
             ]);
 
             if ($newLogoPath !== $company->logo_path) {
                 $logoService->save($company, $newLogoPath);
-            }
-
-            if ($newCertificatePath !== $company->certificate) {
-                Log::info('CompanySettings: iniciando troca do certificado da empresa', [
-                    'company_id' => $company->id,
-                    'user_id' => Auth::id(),
-                    'current_certificate' => $this->describeCertificatePath($company->certificate),
-                    'new_certificate' => $this->describeCertificatePath($newCertificatePath),
-                ]);
-
-                $certificateService->save($company, $newCertificatePath);
             }
 
             $company->update([
@@ -233,7 +222,6 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
             Log::info('CompanySettings: configuracoes da empresa salvas com sucesso', [
                 'company_id' => $company->id,
                 'user_id' => Auth::id(),
-                'certificate_changed' => $certificateChanged,
                 'certificate' => $this->describeCertificatePath($company->fresh()->certificate),
             ]);
 
@@ -267,6 +255,125 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
         $normalized = preg_replace('/\D+/', '', $documentNumber);
 
         return filled($normalized) ? $normalized : null;
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('consultRemoteCertificate')->label('Consultar certificado na IntegraNotas')
+                ->visible(fn () => app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows())
+                ->action(function (): void {
+                    abort_unless(app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows(), 403);
+                    try {
+                        [$environment, $token] = app(DigitalCertificateRotation::class)->configuration(Filament::getTenant());
+                        $metadata = app(IntegranotasCertificateClient::class)->metadata($environment, $token);
+                        Notification::make()->title('Certificado remoto — '.($environment === 1 ? 'Produção' : 'Homologação'))
+                            ->body('Validade informada: '.$metadata['valid_until'].'. A API não fornece fingerprint; a mesma validade não comprova que é a versão local.')
+                            ->info()->send();
+                    } catch (\Throwable) {
+                        Notification::make()->title('Não foi possível consultar o certificado remoto')->body('Confira ambiente, token e disponibilidade da IntegraNotas.')->danger()->send();
+                    }
+                }),
+            Action::make('updateDigitalCertificate')
+                ->label('Atualizar certificado digital')->icon('heroicon-o-shield-check')
+                ->visible(fn () => app(DigitalCertificateAccess::class)->allows())
+                ->modalDescription('O mesmo A1 será enviado à IntegraNotas no Ambiente Ativo e usado na SEFAZ. Em caso de resultado incerto, utilize Retomar atualização pendente para reenviar a mesma versão.')
+                ->fillForm(fn () => ['environment' => $this->certificateEnvironment()])
+                ->beforeFormValidated(fn () => $this->throttleCertificateAction())
+                ->schema([
+                    Forms\Components\Select::make('environment')->label('Ambiente IntegraNotas confirmado')
+                        ->options([1 => 'Produção', 2 => 'Homologação'])->disabled()->dehydrated()->required(),
+                    Forms\Components\FileUpload::make('a1')->label('Certificado A1 (.pfx ou .p12)')
+                        ->storeFiles(false)->fetchFileInformation(false)->previewable(false)
+                        ->maxSize(1024)->rules(['extensions:pfx,p12'])->required(),
+                    Forms\Components\TextInput::make('a1_password')->label('Senha do certificado')
+                        ->password()->autocomplete('off')->maxLength(1024)->required(),
+                    Forms\Components\TextInput::make('current_password')->label('Sua senha de acesso')
+                        ->password()->autocomplete('current-password')->currentPassword(guard: Filament::getAuthGuard())->required(),
+                ])
+                ->action(function (array $data): void {
+                    abort_unless(app(DigitalCertificateAccess::class)->allows(), 403);
+                    $file = $data['a1'] ?? null;
+                    if (! $file instanceof TemporaryUploadedFile || $file->getSize() > 1048576 ||
+                        ! in_array(strtolower($file->getClientOriginalExtension()), ['pfx', 'p12'], true)) {
+                        throw ValidationException::withMessages(['a1' => 'Envie um arquivo A1 válido de até 1 MB.']);
+                    }
+                    try {
+                        app(DigitalCertificateRotation::class)->rotate(Filament::getTenant(), $file->get(), $data['a1_password'], (int) $data['environment']);
+                        Notification::make()->title('Certificado atualizado na IntegraNotas e na SEFAZ')->success()->send();
+                    } catch (\Throwable $e) {
+                        Notification::make()->title('Atualização não concluída')
+                            ->body($e instanceof CertificateException ? $e->getMessage() : 'Falha interna. Confira a situação e retome a versão pendente antes de outro envio.')
+                            ->danger()->send();
+                    } finally {
+                        $file->delete();
+                        $this->mountedActions = [];
+                        unset($data);
+                    }
+                }),
+            Action::make('resumeDigitalCertificate')->label('Retomar atualização pendente')
+                ->visible(fn () => app(DigitalCertificateAccess::class)->allows() && CompanyDigitalCertificate::where('company_id', Filament::getTenant()?->id)->whereIn('status', ['pending', 'reconciliation_required'])->exists())
+                ->modalDescription('Reenvia explicitamente o mesmo certificado pendente ao ambiente e token originais. Não utiliza comparação apenas por titular/validade para presumir sincronização.')
+                ->beforeFormValidated(fn () => $this->throttleCertificateAction())
+                ->schema([
+                    Forms\Components\TextInput::make('current_password')->label('Sua senha de acesso')->password()
+                        ->currentPassword(guard: Filament::getAuthGuard())->required(),
+                ])
+                ->action(function (): void {
+                    abort_unless(app(DigitalCertificateAccess::class)->allows(), 403);
+                    try {
+                        app(DigitalCertificateRotation::class)->resume(Filament::getTenant());
+                        Notification::make()->title('Atualização retomada e concluída')->success()->send();
+                    } catch (\Throwable $e) {
+                        Notification::make()->title('Retomada não concluída')
+                            ->body($e instanceof CertificateException ? $e->getMessage() : 'Falha interna; versão pendente preservada.')
+                            ->danger()->send();
+                    } finally {
+                        $this->mountedActions = [];
+                    }
+                }),
+        ];
+    }
+
+    private function certificateEnvironment(): ?int
+    {
+        try {
+            return app(DigitalCertificateRotation::class)->configuration(Filament::getTenant())[0];
+        } catch (CertificateException) {
+            return null;
+        }
+    }
+
+    private function throttleCertificateAction(): void
+    {
+        abort_unless(app(DigitalCertificateAccess::class)->allows(), 403);
+        $key = 'digital-certificate-auth:'.Filament::auth()->id().':'.Filament::getTenant()->id;
+        if (RateLimiter::tooManyAttempts($key, 10)) {
+            throw ValidationException::withMessages(['current_password' => 'Muitas tentativas. Aguarde cinco minutos.']);
+        }
+        RateLimiter::hit($key, 300);
+    }
+
+    private function certificateStatus(): string
+    {
+        $company = Filament::getTenant()->fresh();
+        $record = CompanyDigitalCertificate::where('company_id', $company->id)->where('status', 'active')->find($company->active_digital_certificate_id);
+        if (! $record) {
+            return $company->certificate ? 'Migração pendente ou arquivo antigo indisponível. Consulte o diagnóstico de migração.' : 'Nenhum certificado disponível para DF-e. O certificado remoto da IntegraNotas não é alterado por esta situação.';
+        }
+        $validity = $record->valid_until->isPast() ? 'EXPIRADO' : 'Válido até '.$record->valid_until->format('d/m/Y');
+        try {
+            [$environment, $token] = app(DigitalCertificateRotation::class)->configuration($company);
+            $configurationMatches = $record->integranotas_environment === $environment &&
+                is_string($record->token_hash) && hash_equals($record->token_hash, hash('sha256', $token));
+        } catch (CertificateException) {
+            $configurationMatches = false;
+        }
+        $remote = $record->integranotas_synced_at && $configurationMatches
+            ? 'IntegraNotas: sincronização confirmada em '.$record->integranotas_synced_at->format('d/m/Y H:i')
+            : 'IntegraNotas: sincronização não confirmada para o ambiente atual';
+
+        return $record->holder_name.' — '.$validity.'. '.$remote.'. SEFAZ: versão criptografada no R2.';
     }
 
     /**

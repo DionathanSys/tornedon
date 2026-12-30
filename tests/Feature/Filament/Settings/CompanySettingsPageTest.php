@@ -24,7 +24,7 @@ class CompanySettingsPageTest extends TestCase
 
         Storage::fake('local');
 
-        $compiledPath = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tornedon-views-test-' . Str::uuid();
+        $compiledPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'tornedon-views-test-'.Str::uuid();
         File::ensureDirectoryExists($compiledPath);
 
         config(['view.compiled' => $compiledPath]);
@@ -36,27 +36,28 @@ class CompanySettingsPageTest extends TestCase
         $cachePath->setValue($bladeCompiler, $compiledPath);
     }
 
-    public function test_company_settings_page_saves_uploaded_certificate_path_and_deletes_previous_file(): void
+    public function test_general_company_form_cannot_replace_certificate_by_injecting_a_storage_path(): void
     {
         [, $company] = $this->createAuthenticatedTenant();
 
-        Storage::disk('local')->put('certificates/' . $company->id . '/old_certificate.pfx', 'old');
-        Storage::disk('local')->put('certificates/' . $company->id . '/new_certificate.p12', 'new');
+        Storage::disk('local')->put('certificates/'.$company->id.'/old_certificate.pfx', 'old');
+        Storage::disk('local')->put('certificates/'.$company->id.'/new_certificate.p12', 'new');
 
         $company->update([
-            'certificate' => 'certificates/' . $company->id . '/old_certificate.pfx',
+            'certificate' => 'certificates/'.$company->id.'/old_certificate.pfx',
         ]);
 
         Livewire::test(CompanySettings::class)
-            ->set('data.certificate', ['certificates/' . $company->id . '/new_certificate.p12'])
+            ->set('data.certificate', ['certificates/'.$company->id.'/new_certificate.p12'])
             ->call('save');
 
         $this->assertSame(
-            'certificates/' . $company->id . '/new_certificate.p12',
+            'certificates/'.$company->id.'/old_certificate.pfx',
             $company->fresh()->certificate,
         );
 
-        Storage::disk('local')->assertExists('certificates/' . $company->id . '/new_certificate.p12');
+        Storage::disk('local')->assertExists('certificates/'.$company->id.'/new_certificate.p12');
+        Storage::disk('local')->assertExists('certificates/'.$company->id.'/old_certificate.pfx');
     }
 
     public function test_existing_logo_preview_uses_the_authenticated_application_url(): void
@@ -106,7 +107,7 @@ class CompanySettingsPageTest extends TestCase
         $user = User::factory()->create();
 
         $company = Company::query()->create([
-            'name' => 'Empresa Config ' . Str::uuid(),
+            'name' => 'Empresa Config '.Str::uuid(),
             'document_number' => '12345678000199',
             'address' => ['city' => 'Sao Paulo', 'state' => 'SP'],
             'email' => 'empresa-config@example.com',

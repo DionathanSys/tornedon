@@ -69,10 +69,6 @@ class CompanyResource extends Resource
                     TextInput::make('municipal_tax_id')
                         ->label('Inscricao municipal')
                         ->maxLength(255),
-                    TextInput::make('certificate')
-                        ->label('Certificado')
-                        ->maxLength(255)
-                        ->columnSpanFull(),
                     Toggle::make('is_active')
                         ->label('Ativa')
                         ->default(true),

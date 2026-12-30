@@ -238,6 +238,20 @@ normalize_permissions() {
         fi
     done
 
+    # Private A1 originals and Livewire uploads must not inherit broad storage ACLs.
+    # WEB_GROUP needs read/write for FPM/CLI; no access for other system users.
+    for path in storage/app/private/certificates storage/app/private-uploads; do
+        if [[ ! -d "${ROOT_DIR}/${path}" ]]; then
+            continue
+        fi
+        if command -v "${SETFACL_BIN}" >/dev/null 2>&1; then
+            "${SETFACL_BIN}" -R -b "${ROOT_DIR}/${path}" 2>/dev/null || true
+            "${SETFACL_BIN}" -R -k "${ROOT_DIR}/${path}" 2>/dev/null || true
+        fi
+        "${FIND_BIN}" "${ROOT_DIR}/${path}" -type d -exec "${CHMOD_BIN}" 2770 {} + 2>/dev/null || permission_warnings=1
+        "${FIND_BIN}" "${ROOT_DIR}/${path}" -type f -exec "${CHMOD_BIN}" 0660 {} + 2>/dev/null || permission_warnings=1
+    done
+
     if [[ "${permission_warnings}" == "1" ]]; then
         log "Aviso: alguns arquivos de ${WRITABLE_PATHS} nao pertencem ao usuario ${DEPLOY_USER} e nao puderam ter as permissoes ajustadas."
     fi

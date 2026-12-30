@@ -4,9 +4,9 @@ namespace Tests\Feature\Console;
 
 use App\Jobs\SyncSefazDistributionCompanyJob;
 use App\Models\Company;
+use App\Models\CompanyDigitalCertificate;
 use App\Models\CompanyPreference;
 use App\Models\User;
-use App\Services\Fiscal\Sefaz\CompanySefazCertificateService;
 use App\Services\Fiscal\Sefaz\SefazDfeSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
@@ -17,6 +17,23 @@ class DispatchSefazDfeSyncCommandTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['digital-certificates.enabled' => true]);
+    }
+
+    private function activeCertificate(Company $company): void
+    {
+        $record = CompanyDigitalCertificate::create([
+            'company_id' => $company->id, 'uuid' => (string) Str::uuid(), 'storage_key' => 'test.enc',
+            'encrypted_data_key' => 'test', 'key_version' => 'v1', 'fingerprint_sha256' => str_repeat('a', 64),
+            'holder_document' => $company->document_number, 'holder_name' => 'Test', 'issuer' => 'Test',
+            'valid_from' => now()->subDay(), 'valid_until' => now()->addDay(), 'status' => 'active',
+        ]);
+        $company->forceFill(['active_digital_certificate_id' => $record->id])->save();
+    }
+
     public function test_command_dispatches_jobs_only_for_eligible_companies(): void
     {
         Bus::fake();
@@ -26,9 +43,9 @@ class DispatchSefazDfeSyncCommandTest extends TestCase
         $missingPassword = $this->createCompany('33.333.333/0001-33');
         $inactive = $this->createCompany('44.444.444/0001-44', isActive: false);
 
-        CompanyPreference::set(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, 'secret', $eligible->id);
-        CompanyPreference::set(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, 'secret', $recent->id);
-        CompanyPreference::set(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, 'secret', $inactive->id);
+        $this->activeCertificate($eligible);
+        $this->activeCertificate($recent);
+        $this->activeCertificate($inactive);
 
         CompanyPreference::set(SefazDfeSyncService::LAST_RUN_AT_KEY, now()->subHours(2)->toIso8601String(), $eligible->id);
         CompanyPreference::set(SefazDfeSyncService::LAST_RUN_AT_KEY, now()->subSeconds(20)->toIso8601String(), $recent->id);
@@ -50,7 +67,7 @@ class DispatchSefazDfeSyncCommandTest extends TestCase
         $normal = $this->createCompany('88.888.888/0001-88');
 
         foreach ([$company137, $company656, $released137, $normal] as $company) {
-            CompanyPreference::set(CompanySefazCertificateService::PASSWORD_PREFERENCE_KEY, 'secret', $company->id);
+            $this->activeCertificate($company);
         }
 
         CompanyPreference::set(SefazDfeSyncService::LAST_STATUS_CODE_KEY, '137', $company137->id);
@@ -76,10 +93,10 @@ class DispatchSefazDfeSyncCommandTest extends TestCase
         $user = User::factory()->create();
 
         return Company::query()->create([
-            'name' => 'Empresa ' . Str::uuid(),
+            'name' => 'Empresa '.Str::uuid(),
             'document_number' => preg_replace('/\D+/', '', $documentNumber),
             'address' => ['city' => 'Sao Paulo', 'state' => 'SP'],
-            'email' => Str::uuid() . '@example.com',
+            'email' => Str::uuid().'@example.com',
             'certificate' => 'certificados/teste.pfx',
             'is_active' => $isActive,
             'created_by' => $user->id,

@@ -7,9 +7,55 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 
 class CompanyPreference extends Model
 {
+    public const FISCAL_SECRET_KEYS = [
+        'integranotas.token_producao',
+        'integranotas.token_homologacao',
+        'integranotas.webhook_secret',
+    ];
+
+    public function getValueAttribute($raw): mixed
+    {
+        $value = is_string($raw) ? json_decode($raw, true) : $raw;
+        if (is_array($value) && isset($value['__fiscal_secret_v1'])) {
+            try {
+                $decoded = json_decode(Crypt::decryptString($value['__fiscal_secret_v1']), true, 16, JSON_THROW_ON_ERROR);
+                if ((int) $decoded['company_id'] !== (int) $this->company_id || $decoded['key'] !== $this->key) {
+                    throw new \RuntimeException;
+                }
+
+                return $decoded['value'];
+            } catch (\Throwable) {
+                throw new \RuntimeException('Falha de integridade na credencial fiscal.');
+            }
+        }
+
+        return $value;
+    }
+
+    public function setValueAttribute(#[\SensitiveParameter] mixed $value): void
+    {
+        if (in_array($this->key, self::FISCAL_SECRET_KEYS, true)) {
+            $value = ['__fiscal_secret_v1' => Crypt::encryptString(json_encode([
+                'company_id' => $this->company_id, 'key' => $this->key, 'value' => $value,
+            ], JSON_THROW_ON_ERROR))];
+        }
+        $this->attributes['value'] = json_encode($value, JSON_THROW_ON_ERROR);
+    }
+
+    public function attributesToArray(): array
+    {
+        $attributes = parent::attributesToArray();
+        if (in_array($this->key, [...self::FISCAL_SECRET_KEYS, 'sefaz.a1_password'], true)) {
+            unset($attributes['value']);
+        }
+
+        return $attributes;
+    }
+
     protected $fillable = [
         'company_id',
         'key',
@@ -41,6 +87,10 @@ class CompanyPreference extends Model
         }
 
         $cacheKey = "company_preference_{$companyId}_{$key}";
+
+        if (in_array($key, [...self::FISCAL_SECRET_KEYS, 'sefaz.a1_password'], true)) {
+            return self::where('company_id', $companyId)->where('key', $key)->first()?->value ?? $default;
+        }
 
         return Cache::remember($cacheKey, now()->addHours(24), function () use ($key, $companyId, $default) {
             $preference = self::where('company_id', $companyId)
@@ -149,6 +199,7 @@ class CompanyPreference extends Model
         }
 
         return self::where('company_id', $companyId)
+            ->whereNotIn('key', [...self::FISCAL_SECRET_KEYS, 'sefaz.a1_password'])
             ->get()
             ->pluck('value', 'key')
             ->toArray();

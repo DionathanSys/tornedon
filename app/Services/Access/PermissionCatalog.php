@@ -70,6 +70,8 @@ class PermissionCatalog
         $permissions = [
             'team.manage' => 'Equipe: administrar vínculos e papéis',
             'company.update' => 'Empresa: alterar cadastro',
+            'digital_certificate.view' => 'Certificado digital: consultar situação',
+            'digital_certificate.update' => 'Certificado digital: substituir e sincronizar',
             'reports.view' => 'Relatórios gerenciais: consultar',
             'settings.manage' => 'Configurações: administrar',
             'account_payables.change_status_without_movement' => 'Pagar: ignorar/restaurar contas e parcelas',
@@ -182,6 +184,8 @@ class PermissionCatalog
             'permissions' => collect([
                 'team.manage' => ['Administrar equipe e papéis', 'Convidar pessoas, definir permissões e autorizar atendimentos BPO.'],
                 'company.update' => ['Alterar dados da empresa', 'Editar a identidade e o cadastro da empresa.'],
+                'digital_certificate.view' => ['Consultar certificado digital', 'Consultar validade e situação do certificado, sem acesso à chave privada.'],
+                'digital_certificate.update' => ['Atualizar certificado digital', 'Substituir a identidade fiscal e sincronizar com a IntegraNotas.'],
                 'reports.view' => ['Consultar relatórios gerenciais', 'Acessar DRE e relatórios gerenciais da empresa.'],
                 'settings.manage' => ['Administrar configurações', 'Alterar preferências e configurações operacionais e fiscais.'],
             ])->map(fn ($definition, $key) => ['key' => $key, 'label' => $definition[0], 'description' => $definition[1],
