@@ -540,6 +540,39 @@ class SefazDistributionDocumentService
         );
     }
 
+    public function revertImport(
+        SefazDistributionDocument $document,
+        ?int $fiscalDocumentId = null,
+        ?int $actorUserId = null,
+    ): void {
+        $document->forceFill([
+            'fiscal_document_id' => null,
+            'status' => $document->full_xml_available
+                ? Status::FULL_XML_AVAILABLE
+                : ($document->manifestation_status === ManifestationStatus::ACCEPTED
+                    ? Status::MANIFESTED_WAITING_FULL_XML : Status::DETECTED_SUMMARY),
+            'import_status' => $document->full_xml_available ? ImportStatus::READY_TO_IMPORT : ImportStatus::PENDING_XML,
+            'imported_at' => null,
+            'imported_by' => null,
+            'import_attempted_at' => null,
+            'import_error' => null,
+            'import_ready_at' => $document->full_xml_available ? now() : null,
+            'last_action' => 'import_reverted',
+            'last_action_at' => now(),
+            'last_error_code' => null,
+            'last_error_message' => null,
+        ])->save();
+
+        $this->recordAuditEvent(
+            $document->fresh(),
+            event: 'sefaz_distribution.import_reverted',
+            summary: 'Importação do DF-e revertida por exclusão ou ausência da nota de entrada',
+            actorUserId: $actorUserId,
+            source: $actorUserId ? AuditSource::WEB : AuditSource::SYSTEM,
+            metadata: ['fiscal_document_id' => $fiscalDocumentId],
+        );
+    }
+
     public function markImportFailure(
         SefazDistributionDocument $document,
         string $message,

@@ -68,6 +68,12 @@ class EditFiscalDocument extends EditRecord
                         ? SalesFiscalDocumentResource::getUrl('edit', ['record' => $linkedRecord])
                         : null),
                 DeleteAction::make()
+                    ->modalDescription(fn (FiscalDocument $record): string => $record->isImportedFromDfe()
+                        ? 'Ao excluir esta nota, o DF-e ficará novamente disponível para importação. O XML e a manifestação serão preservados.'
+                        : 'Tem certeza de que deseja excluir esta nota de entrada?')
+                    ->successNotificationTitle(fn (FiscalDocument $record): string => $record->isImportedFromDfe()
+                        ? 'Nota excluída. O DF-e está novamente disponível para importação.'
+                        : 'Nota de entrada excluída com sucesso.')
                     ->using(function (Model $record): bool {
                         Log::debug('EditFiscalDocument: Iniciando exclusão de nota de entrada', [
                             'metodo' => __METHOD__.'@'.__LINE__,

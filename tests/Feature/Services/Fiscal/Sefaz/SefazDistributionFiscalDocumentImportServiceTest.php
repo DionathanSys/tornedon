@@ -16,9 +16,11 @@ use App\Models\Product;
 use App\Models\ProductAlternativeUnit;
 use App\Models\SefazDistributionDocument;
 use App\Models\User;
+use App\Services\Fiscal\Sefaz\DTO\DfeDistributionDocument;
 use App\Services\Fiscal\Sefaz\GenerateSefazDistributionPayableAction;
 use App\Services\Fiscal\Sefaz\SefazDistributionDocumentService;
 use App\Services\Fiscal\Sefaz\SefazDistributionFiscalDocumentImportService;
+use App\Services\FiscalDocument\FiscalDocumentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -124,6 +126,37 @@ class SefazDistributionFiscalDocumentImportServiceTest extends TestCase
             'auditable_id' => $fiscalDocument->id,
             'event' => 'fiscal_document.created',
         ]);
+
+        $this->actingAs($user);
+        $this->assertTrue(app(FiscalDocumentService::class)->delete($fiscalDocument));
+        $distributionDocument->refresh();
+        $this->assertNull($distributionDocument->fiscal_document_id);
+        $this->assertNull($distributionDocument->imported_at);
+        $this->assertNull($distributionDocument->imported_by);
+        $this->assertNull($distributionDocument->import_attempted_at);
+        $this->assertSame(ImportStatus::READY_TO_IMPORT, $distributionDocument->import_status);
+        $this->assertSame(Status::FULL_XML_AVAILABLE, $distributionDocument->status);
+        $this->assertSame(ManifestationStatus::ACCEPTED, $distributionDocument->manifestation_status);
+        $this->assertSame($xmlPath, $distributionDocument->full_xml_path);
+        Storage::disk('local')->assertExists($xmlPath);
+        $this->assertDatabaseHas('audit_entries', [
+            'auditable_type' => SefazDistributionDocument::class,
+            'auditable_id' => $distributionDocument->id,
+            'event' => 'sefaz_distribution.import_reverted',
+            'actor_user_id' => $user->id,
+        ]);
+
+        app(SefazDistributionDocumentService::class)->persistFromDistribution(
+            $company,
+            new DfeDistributionDocument('000000000000051', 'procNFe_v4.00.xsd', $this->fullXml(), $distributionDocument->document_key),
+            'batch.xml',
+        );
+        $this->assertSame(ImportStatus::READY_TO_IMPORT, $distributionDocument->fresh()->import_status);
+
+        $reimported = app(SefazDistributionFiscalDocumentImportService::class)->import($distributionDocument->fresh(), $user->id);
+        $this->assertNotSame($fiscalDocument->id, $reimported->id);
+        $this->assertSame($reimported->id, $distributionDocument->fresh()->fiscal_document_id);
+        $this->assertSame(1, FiscalDocument::query()->where('company_id', $company->id)->count());
     }
 
     public function test_it_reuses_existing_fiscal_document_for_same_access_key(): void
@@ -392,11 +425,143 @@ class SefazDistributionFiscalDocumentImportServiceTest extends TestCase
         $this->assertSame(ImportStatus::IMPORTED, $distributionDocument->fresh()->import_status);
     }
 
-    private function createCompany(User $user): Company
+    public function test_blocked_deletion_preserves_import_state(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        $fiscal->update(['confirmed' => true]);
+
+        $this->assertFalse(app(FiscalDocumentService::class)->delete($fiscal));
+        $this->assertSame(ImportStatus::IMPORTED, $document->fresh()->import_status);
+        $this->assertSame($fiscal->id, $document->fresh()->fiscal_document_id);
+    }
+
+    public function test_failed_reversal_rolls_back_deletion_and_dfe_changes(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        $this->mock(SefazDistributionDocumentService::class, function ($mock): void {
+            $mock->shouldReceive('revertImport')->once()->andReturnUsing(function ($document): void {
+                $document->forceFill(['imported_at' => null])->save();
+                throw new \RuntimeException('Falha simulada');
+            });
+        });
+
+        $this->assertFalse(app(FiscalDocumentService::class)->delete($fiscal));
+        $this->assertDatabaseHas('fiscal_documents', ['id' => $fiscal->id]);
+        $this->assertSame($fiscal->id, $document->fresh()->fiscal_document_id);
+        $this->assertNotNull($document->fresh()->imported_at);
+    }
+
+    public function test_repair_supports_dry_run_and_releases_previously_deleted_notes(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        // Simulate the old deletion flow, which only cleared the foreign key.
+        $fiscal->delete();
+        $this->artisan('sefaz:repair-orphaned-imports', ['--dry-run' => true])->assertSuccessful();
+        $this->assertSame(ImportStatus::IMPORTED, $document->fresh()->import_status);
+
+        $this->artisan('sefaz:repair-orphaned-imports', ['--document' => $document->id])->assertSuccessful();
+        $this->assertSame(ImportStatus::READY_TO_IMPORT, $document->fresh()->import_status);
+        $this->assertNull($document->fresh()->imported_at);
+        $this->assertDatabaseHas('audit_entries', [
+            'auditable_id' => $document->id,
+            'event' => 'sefaz_distribution.import_reverted',
+        ]);
+    }
+
+    public function test_repair_restores_existing_link_and_respects_company_filter(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        [$otherDocument] = $this->createImportedPair();
+        $document->update(['fiscal_document_id' => null]);
+        $otherDocument->update(['fiscal_document_id' => null]);
+
+        $this->artisan('sefaz:repair-orphaned-imports', ['--company' => $document->company_id])->assertSuccessful();
+        $this->assertSame($fiscal->id, $document->fresh()->fiscal_document_id);
+        $this->assertNull($otherDocument->fresh()->fiscal_document_id);
+        $this->assertSame(ImportStatus::IMPORTED, $document->fresh()->import_status);
+    }
+
+    public function test_repair_does_not_reuse_a_note_from_another_company(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        $this->createImportedPair(); // Same access key, different company.
+        $fiscal->delete();
+        $document->update(['full_xml_available' => false]);
+
+        $this->artisan('sefaz:repair-orphaned-imports', ['--document' => $document->id])->assertSuccessful();
+        $this->assertSame(ImportStatus::PENDING_XML, $document->fresh()->import_status);
+        $this->assertSame(Status::MANIFESTED_WAITING_FULL_XML, $document->fresh()->status);
+        $this->assertNull($document->fresh()->fiscal_document_id);
+    }
+
+    public function test_repair_leaves_ambiguous_matches_for_manual_review(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        $fiscal->replicate()->fill(['document_number' => '999'])->save();
+        $document->update(['fiscal_document_id' => null]);
+
+        $this->artisan('sefaz:repair-orphaned-imports', ['--document' => $document->id])
+            ->expectsOutput("DF-e #{$document->id}: mais de uma nota encontrada; necessária análise manual.")
+            ->assertSuccessful();
+        $this->assertSame(ImportStatus::IMPORTED, $document->fresh()->import_status);
+        $this->assertNull($document->fresh()->fiscal_document_id);
+    }
+
+    public function test_manual_note_deletion_does_not_change_other_dfe_records(): void
+    {
+        [$document, $fiscal] = $this->createImportedPair();
+        $manual = $fiscal->replicate()->fill(['document_key' => null, 'document_number' => '999']);
+        $manual->save();
+
+        $this->assertTrue(app(FiscalDocumentService::class)->delete($manual));
+        $this->assertSame($fiscal->id, $document->fresh()->fiscal_document_id);
+        $this->assertSame(ImportStatus::IMPORTED, $document->fresh()->import_status);
+    }
+
+    private function createImportedPair(): array
+    {
+        $user = User::factory()->create();
+        $company = $this->createCompany($user, fake()->unique()->numerify('##############'));
+        $fiscal = FiscalDocument::query()->create([
+            'customer_id' => $this->seedSupplierPartner($company, $user)->id,
+            'company_id' => $company->id,
+            'status' => \App\Enum\FiscalDocument\Status::PENDING,
+            'issued_at' => now()->toDateString(),
+            'movement_at' => now()->toDateString(),
+            'document_type' => DocumentModel::NFE,
+            'document_key' => '35260412345678000199550010000003211000000321',
+            'document_number' => (string) ($company->id + 321),
+            'document_series' => '1',
+            'operation_type' => OperationType::ENTRADA,
+            'pending' => true,
+            'confirmed' => false,
+            'canceled' => false,
+            'created_by' => $user->id,
+        ]);
+        $document = SefazDistributionDocument::query()->create([
+            'company_id' => $company->id,
+            'fiscal_document_id' => $fiscal->id,
+            'document_key' => $fiscal->document_key,
+            'nsu' => '000000000000050',
+            'schema' => 'procNFe_v4.00.xsd',
+            'document_type' => 'nfe',
+            'status' => Status::IMPORTED,
+            'manifestation_status' => ManifestationStatus::ACCEPTED,
+            'import_status' => ImportStatus::IMPORTED,
+            'full_xml_available' => true,
+            'imported_at' => now(),
+            'imported_by' => $user->id,
+            'last_seen_at' => now(),
+        ]);
+
+        return [$document, $fiscal];
+    }
+
+    private function createCompany(User $user, string $documentNumber = '22345678000188'): Company
     {
         return Company::query()->create([
             'name' => 'Empresa Importacao '.Str::uuid(),
-            'document_number' => '22345678000188',
+            'document_number' => $documentNumber,
             'address' => ['city' => 'Sao Paulo', 'state' => 'SP'],
             'email' => Str::uuid().'@example.com',
             'certificate' => 'certificados/teste.pfx',
