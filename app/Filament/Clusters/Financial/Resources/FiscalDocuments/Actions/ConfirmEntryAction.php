@@ -34,6 +34,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -64,7 +65,9 @@ final class ConfirmEntryAction
             ->stickyModalFooter()
             ->modalDescription('A confirmação movimenta o estoque. Você também pode gerar uma conta a pagar ou um lançamento no cartão corporativo.')
             ->visible(fn (FiscalDocument $record): bool => ! $record->confirmed)
-            ->schema(fn (FiscalDocument $record): array => self::buildFormSchema($record))
+            ->schema(fn (Schema $schema, FiscalDocument $record): Schema => $schema
+                ->columns(['default' => 1, 'md' => 2, 'xl' => 4])
+                ->components(self::buildFormSchema($record)))
             ->beforeFormValidated(function (FiscalDocument $record): void {
                 Log::info('ConfirmEntryAction: Confirmação solicitada', [
                     'fiscal_document_id' => $record->id,
@@ -198,7 +201,7 @@ final class ConfirmEntryAction
         $methods = array_filter(PaymentMethod::toSelectArray(), fn ($method) => $method === PaymentMethod::CREDIT_CARD->value ? $canCard : $canPayable, ARRAY_FILTER_USE_KEY);
 
         return [
-            AcquisitionCostsSchema::make($record, $hasReceipts),
+            AcquisitionCostsSchema::make($record, $hasReceipts)->columnSpanFull(),
             TextEntry::make('receipt_reconciliation')->label('Conciliação das ordens de compra')
                 ->state(fn (Get $get): string => app(PurchaseReceiptFiscalService::class)->summary($record, $get('acquisition_costs')))
                 ->visible($hasReceipts)->columnSpanFull(),
@@ -221,7 +224,7 @@ final class ConfirmEntryAction
                 ->live()
                 ->required(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false))
                 ->visible(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false))
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
 
             Select::make('company_credit_card_id')
                 ->label('Cartão Corporativo')
@@ -239,12 +242,8 @@ final class ConfirmEntryAction
                 ->visible(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false)
                     && ($get('payment_method') ?? null) === PaymentMethod::CREDIT_CARD->value)
                 ->helperText('Será usado para registrar as transações e compor a fatura do cartão.')
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
 
-            PaymentConditionFields::make(corporateCard: true)
-                ->visible(fn (Get $get): bool => (bool) $get('generate_account_payable_now')
-                    && $get('payment_method') === PaymentMethod::CREDIT_CARD->value
-                    && $get('payment_condition') === Condition::CUSTOM->value),
             Select::make('payment_condition')->live()
                 ->label('Condição de Pagamento')
                 ->options(Condition::toGroupedSelectArray())
@@ -263,37 +262,14 @@ final class ConfirmEntryAction
                 })
                 ->visible(fn (Get $get): bool => (bool) $get('generate_account_payable_now')
                     && $get('payment_method') === PaymentMethod::CREDIT_CARD->value)
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
 
             TextInput::make('installment_count')
                 ->label('Qtd. Parcelas')
                 ->integer()->minValue(1)->maxValue(999)->default(1)->required()->live()
                 ->visible(fn (Get $get): bool => self::isPayable($get))
                 ->helperText('O valor total da nota será distribuído entre as parcelas.')
-                ->columnSpanFull(),
-            Select::make('installment_due_mode')
-                ->label('Prazo entre Parcelas')
-                ->options([
-                    ...Condition::installmentIntervalOptions(),
-                    InstallmentSchedule::FIXED_DAY_OF_MONTH => 'Dia fixo do mês',
-                    InstallmentSchedule::CUSTOM_INTERVAL_DAYS => 'Intervalo personalizado',
-                ])
-                ->default(Condition::DAYS_30->value)->native(false)->required()->live()
-                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1)
-                ->columnSpanFull(),
-            TextInput::make('installment_fixed_day')
-                ->label('Dia Fixo do Mês')
-                ->integer()->minValue(1)->maxValue(31)->required()
-                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1
-                    && $get('installment_due_mode') === InstallmentSchedule::FIXED_DAY_OF_MONTH)
-                ->helperText('Usado da 2ª parcela em diante. Se o mês não tiver esse dia, será usado o último dia do mês.')
-                ->columnSpanFull(),
-            TextInput::make('installment_interval_days')
-                ->label('Intervalo em Dias')
-                ->integer()->minValue(1)->maxValue(365)->required()
-                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1
-                    && $get('installment_due_mode') === InstallmentSchedule::CUSTOM_INTERVAL_DAYS)
-                ->columnSpanFull(),
+                ->columnSpan(1),
 
             DatePicker::make('due_date')
                 ->label('Primeiro Vencimento')
@@ -304,7 +280,31 @@ final class ConfirmEntryAction
                 ->default(now()->format('Y-m-d'))
                 ->visible(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false)
                     && ($get('payment_method') ?? null) !== PaymentMethod::CREDIT_CARD->value)
-                ->columnSpanFull(),
+                ->columnSpan(1),
+
+            Select::make('installment_due_mode')
+                ->label('Prazo entre Parcelas')
+                ->options([
+                    ...Condition::installmentIntervalOptions(),
+                    InstallmentSchedule::FIXED_DAY_OF_MONTH => 'Dia fixo do mês',
+                    InstallmentSchedule::CUSTOM_INTERVAL_DAYS => 'Intervalo personalizado',
+                ])
+                ->default(Condition::DAYS_30->value)->native(false)->required()->live()
+                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1)
+                ->columnSpan(['xl' => 2]),
+            TextInput::make('installment_fixed_day')
+                ->label('Dia Fixo do Mês')
+                ->integer()->minValue(1)->maxValue(31)->required()
+                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1
+                    && $get('installment_due_mode') === InstallmentSchedule::FIXED_DAY_OF_MONTH)
+                ->helperText('Usado da 2ª parcela em diante. Se o mês não tiver esse dia, será usado o último dia do mês.')
+                ->columnSpan(1),
+            TextInput::make('installment_interval_days')
+                ->label('Intervalo em Dias')
+                ->integer()->minValue(1)->maxValue(365)->required()
+                ->visible(fn (Get $get): bool => self::isPayable($get) && (int) $get('installment_count') > 1
+                    && $get('installment_due_mode') === InstallmentSchedule::CUSTOM_INTERVAL_DAYS)
+                ->columnSpan(1),
 
             DatePicker::make('card_transaction_date')
                 ->label('Data da Compra no Cartão')
@@ -315,7 +315,14 @@ final class ConfirmEntryAction
                 ->visible(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false)
                     && ($get('payment_method') ?? null) === PaymentMethod::CREDIT_CARD->value)
                 ->helperText('Usada para definir competência e fatura do cartão corporativo.')
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
+
+            PaymentConditionFields::make(corporateCard: true)
+                ->columns(1)
+                ->columnSpan(1)
+                ->visible(fn (Get $get): bool => (bool) $get('generate_account_payable_now')
+                    && $get('payment_method') === PaymentMethod::CREDIT_CARD->value
+                    && $get('payment_condition') === Condition::CUSTOM->value),
 
             TextInput::make('description')
                 ->label('Descrição (opcional)')
@@ -329,33 +336,33 @@ final class ConfirmEntryAction
                 ->label('Categoria Financeira')
                 ->visible(fn (callable $get): bool => (bool) ($get('generate_account_payable_now') ?? false)
                     && ($get('payment_method') ?? null) === PaymentMethod::CREDIT_CARD->value)
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
 
             SelectFinancialCategory::make('financial_category_id', 'payable')
                 ->label('Categoria Financeira')
                 ->visible(fn (Get $get): bool => self::isPayable($get))
                 ->helperText('A categoria será aplicada às parcelas geradas para esta conta.')
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
             Select::make('cost_center_id')
                 ->label('Centro de Custo')
                 ->options(fn (): array => CostCenter::optionsForCompany($record->company_id))
                 ->searchable()->preload()->native(false)
                 ->visible(fn (Get $get): bool => (bool) $get('generate_account_payable_now'))
-                ->columnSpanFull(),
+                ->columnSpan(1),
             Select::make('result_center_id')
                 ->label('Centro de Resultado')
                 ->options(fn (): array => ResultCenter::optionsForCompany($record->company_id))
                 ->searchable()->preload()->native(false)
                 ->visible(fn (Get $get): bool => self::isPayable($get))
-                ->columnSpanFull(),
+                ->columnSpan(1),
             TextInput::make('bank_slip_number')
                 ->label('Nº do Boleto')->maxLength(100)
                 ->visible(fn (Get $get): bool => self::isPayable($get))
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
             Toggle::make('is_effective')
                 ->label('Efetivada?')->default(false)->live()
                 ->visible(fn (Get $get): bool => self::isPayable($get))
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
             Toggle::make('auto_register_payment_on_due_date')
                 ->label('Registrar automaticamente o pagamento na data de vencimento?')
                 ->default(false)->live()
@@ -369,7 +376,7 @@ final class ConfirmEntryAction
                 ->searchable()->preload()->native(false)->required()
                 ->visible(fn (Get $get): bool => self::isPayable($get) && (bool) $get('is_effective')
                     && (bool) $get('auto_register_payment_on_due_date'))
-                ->columnSpanFull(),
+                ->columnSpan(['xl' => 2]),
         ];
     }
 
