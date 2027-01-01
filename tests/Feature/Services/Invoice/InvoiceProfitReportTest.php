@@ -51,7 +51,7 @@ class InvoiceProfitReportTest extends TestCase
         $this->assertSame(4300, $report['services']['tax']);
         $this->assertSame(51700, $report['services']['profit']);
         $this->assertSame(61700, $report['totals']['profit']);
-        $this->assertSame(1, $report['totals']['missing_cost']);
+        $this->assertSame(0, $report['totals']['missing_cost']);
         $this->assertSame((int) round($invoice->fresh()->total_amount * 100), $report['totals']['revenue']);
         $this->assertSame([], $writes);
         $this->assertSame(0, app(InvoiceProfitReportService::class)->build($invoice->fresh())['totals']['tax']);
@@ -106,7 +106,15 @@ class InvoiceProfitReportTest extends TestCase
         $this->assertSame(11, $row['revenue']);
         $this->assertSame(1, $row['tax']);
         $this->assertSame(10, $row['profit']);
-        $this->assertTrue($row['missing_cost']);
+        $this->assertFalse($row['missing_cost']);
+        $this->assertSame(0, $report['services']['missing_cost']);
+        $this->assertStringNotContainsString('O lucro pode estar superestimado', view('filament.financial.invoice-profit-report', compact('report'))->render());
+        $this->assertStringNotContainsString('Não informado*', view('pdf.partials.invoice-profit-report', compact('report'))->render());
+
+        $invoice->requisitions()->firstOrFail()->items()->firstOrFail()->update(['unit_cost' => 0]);
+        $report = app(InvoiceProfitReportService::class)->build($invoice->fresh(), 0, 5);
+        $this->assertSame(1, $report['products']['missing_cost']);
+        $this->assertSame(0, $report['services']['missing_cost']);
         $this->assertStringContainsString('O lucro pode estar superestimado', view('filament.financial.invoice-profit-report', compact('report'))->render());
     }
 

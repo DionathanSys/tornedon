@@ -98,7 +98,7 @@ class InvoiceProfitReportService
         return [
             'type' => $type, 'source' => $source, 'description' => $description, 'quantity' => $quantity,
             'revenue' => $revenue, 'unit_cost' => $unitCost, 'cost' => $cost, 'rate' => $rate,
-            'tax' => $tax, 'profit' => $revenue - $cost - $tax, 'missing_cost' => $unitCost === null || $unitCost <= 0,
+            'tax' => $tax, 'profit' => $revenue - $cost - $tax, 'missing_cost' => $type === 'Produto' && ($unitCost === null || $unitCost <= 0),
         ];
     }
 }

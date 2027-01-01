@@ -9,6 +9,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\TextInput;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\View;
 use Filament\Support\Enums\Width;
@@ -28,11 +29,15 @@ final class InvoiceProfitReportAction
             ->modalHeading('Lucro da fatura')
             ->modalDescription('Informe as alíquotas desta consulta. Elas não serão salvas nem reutilizadas.')
             ->modalWidth(Width::SevenExtraLarge)
+            ->stickyModalHeader()
+            ->stickyModalFooter()
             ->modalSubmitActionLabel('Baixar PDF')
             ->fillForm(['product_rate' => 0, 'service_rate' => 0])
             ->schema([
-                TextInput::make('product_rate')->label('Alíquota de produtos (%)')->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->live(onBlur: true),
-                TextInput::make('service_rate')->label('Alíquota de serviços (%)')->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->live(onBlur: true),
+                Grid::make(['default' => 2])->columnSpanFull()->schema([
+                    TextInput::make('product_rate')->label('Alíquota de produtos')->suffix('%')->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->live(onBlur: true),
+                    TextInput::make('service_rate')->label('Alíquota de serviços')->suffix('%')->numeric()->required()->minValue(0)->maxValue(100)->step(0.01)->live(onBlur: true),
+                ]),
                 View::make('filament.financial.invoice-profit-report')->columnSpanFull()
                     ->viewData(function (Invoice $record, Get $get) use ($authorize): array {
                         $authorize($record);

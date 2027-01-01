@@ -12,6 +12,6 @@
     </style>
 </head>
 <body>
-    @include('filament.financial.invoice-profit-report', ['report' => $report])
+    @include('pdf.partials.invoice-profit-report', ['report' => $report])
 </body>
 </html>
