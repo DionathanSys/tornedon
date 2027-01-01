@@ -279,7 +279,7 @@ class ServiceOrderDetail extends OperationPage
         $this->showDefectModal = true;
     }
 
-    public function saveDefect(): void
+    public function saveDefect(bool $createAnother = false): void
     {
         $order = $this->editableDefectOrder();
         $data = $this->validate(['defectData.report' => 'required|string|max:10000'], [
@@ -295,7 +295,11 @@ class ServiceOrderDetail extends OperationPage
         }
 
         if ($this->persistDefects($order, $defects->all())) {
-            $this->showDefectModal = false;
+            if ($createAnother) {
+                $this->addDefect();
+            } else {
+                $this->showDefectModal = false;
+            }
         }
     }
 
@@ -764,7 +768,7 @@ class ServiceOrderDetail extends OperationPage
         return 'R$ '.number_format($total, 2, ',', '.');
     }
 
-    public function saveService(): void
+    public function saveService(bool $createAnother = false): void
     {
         $order = $this->tenantOrder();
         abort_unless($order?->status === State::OPEN, 403);
@@ -800,6 +804,10 @@ class ServiceOrderDetail extends OperationPage
         $this->showServiceModal = false;
         $this->loadOrder(preserveForm: true);
         $this->success($service->getMessage());
+
+        if ($createAnother) {
+            $this->openAddService();
+        }
     }
 
     public function close(): void

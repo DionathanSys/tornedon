@@ -164,7 +164,7 @@ trait HasOperationProducts
         return 'R$ '.number_format(OperationMoney::amount($this->productData['quantity'] ?? 0) * OperationMoney::amount($this->productData['unit_price'] ?? 0) - OperationMoney::amount($this->productData['discount_amount'] ?? 0), 2, ',', '.');
     }
 
-    public function saveProduct(): void
+    public function saveProduct(bool $createAnother = false): void
     {
         $document = $this->editableProductDocument();
         foreach (['quantity', 'unit_price', 'discount_percentage', 'discount_amount'] as $field) {
@@ -208,6 +208,10 @@ trait HasOperationProducts
         $this->showProductModal = false;
         $this->refreshProductDocument();
         $this->success('Produto salvo com sucesso.');
+
+        if ($createAnother) {
+            $this->openAddProduct();
+        }
     }
 
     public function deleteProduct(int $itemId): void

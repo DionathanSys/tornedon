@@ -13,6 +13,9 @@
         <x-mary-textarea label="Observações" wire:model="productData.observations" rows="2" />
         <x-slot:actions>
             <x-mary-button label="Voltar" @click="$wire.showProductModal = false" />
+            @if ($editingProductId === null)
+                <x-mary-button label="Criar outro" class="btn-ghost btn-sm" type="button" wire:click="saveProduct(true)" spinner="saveProduct" tooltip="Salvar e adicionar outro produto" />
+            @endif
             <x-mary-button label="Salvar produto" class="btn-primary" type="submit" spinner="saveProduct" />
         </x-slot:actions>
     </x-mary-form>
