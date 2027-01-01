@@ -138,7 +138,7 @@
             <x-slot:actions>
                 <x-mary-button label="Voltar" @click="$wire.showServiceModal = false" />
                 @if ($editingItemId === null)
-                    <x-mary-button label="Criar outro" class="btn-ghost btn-sm" type="button" wire:click="saveService(true)" spinner="saveService" tooltip="Salvar e adicionar outro serviço" />
+                    <x-mary-button label="Criar outro" type="button" wire:click="saveService(true)" spinner="saveService" tooltip="Salvar e adicionar outro serviço" />
                 @endif
                 <x-mary-button :label="$editingItemId ? 'Salvar serviço' : 'Adicionar serviço'" class="btn-primary" type="submit" spinner="saveService" />
             </x-slot:actions>
@@ -153,7 +153,7 @@
                 <x-slot:actions>
                     <x-mary-button label="Voltar" @click="$wire.showDefectModal = false" />
                     @if ($editingDefectId === null)
-                        <x-mary-button label="Criar outro" class="btn-ghost btn-sm" type="button" wire:click="saveDefect(true)" spinner="saveDefect" tooltip="Salvar e adicionar outro defeito" />
+                        <x-mary-button label="Criar outro" type="button" wire:click="saveDefect(true)" spinner="saveDefect" tooltip="Salvar e adicionar outro defeito" />
                     @endif
                     <x-mary-button :label="$editingDefectId ? 'Salvar defeito' : 'Adicionar defeito'" class="btn-primary" type="submit" spinner="saveDefect" />
                 </x-slot:actions>
