@@ -72,6 +72,32 @@ class Company extends Model
         return $this->hasMany(CompanyPreference::class);
     }
 
+    public function digitalCertificates(): HasMany
+    {
+        return $this->hasMany(CompanyDigitalCertificate::class);
+    }
+
+    public function activeDigitalCertificate(): HasOne
+    {
+        // Match both the active pointer and its owning company, including eager loading/whereHas.
+        return $this->hasOne(CompanyDigitalCertificate::class)
+            ->where('status', 'active')
+            ->whereIn('company_digital_certificates.id', self::query()
+                ->select('active_digital_certificate_id')
+                ->whereColumn('companies.id', 'company_digital_certificates.company_id'));
+    }
+
+    public function pendingDigitalCertificate(): HasOne
+    {
+        return $this->hasOne(CompanyDigitalCertificate::class)->ofMany(['id' => 'max'],
+            fn ($query) => $query->whereIn('status', ['pending', 'reconciliation_required']));
+    }
+
+    public function latestDigitalCertificate(): HasOne
+    {
+        return $this->hasOne(CompanyDigitalCertificate::class)->latestOfMany();
+    }
+
     public function commitmentSettings(): HasMany
     {
         return $this->hasMany(CommitmentSetting::class);

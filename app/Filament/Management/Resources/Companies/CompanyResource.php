@@ -15,6 +15,8 @@ use App\Filament\Management\Resources\Companies\RelationManagers\QuoteSequenceRe
 use App\Filament\Management\Resources\Companies\RelationManagers\RequisitionSequenceRelationManager;
 use App\Filament\Management\Resources\Companies\RelationManagers\ServiceOrderSequenceRelationManager;
 use App\Filament\Management\Resources\Companies\RelationManagers\ServiceSequenceRelationManager;
+use App\Filament\Management\Resources\Companies\Schemas\CompanyCertificateSchema;
+use App\Filament\Management\Resources\Companies\Support\CompanyCertificateOverview;
 use App\Models\Company;
 use BackedEnum;
 use Filament\Forms\Components\TextInput;
@@ -26,7 +28,9 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use UnitEnum;
 
 class CompanyResource extends Resource
@@ -42,6 +46,21 @@ class CompanyResource extends Resource
     protected static ?string $pluralModelLabel = 'Empresas';
 
     protected static ?int $navigationSort = 1;
+
+    public static function getEloquentQuery(): Builder
+    {
+        $metadata = array_map(fn (string $column): string => 'company_digital_certificates.'.$column, [
+            'id', 'company_id', 'status', 'holder_document', 'holder_name', 'issuer',
+            'valid_from', 'valid_until', 'activated_at', 'integranotas_environment',
+            'integranotas_synced_at', 'created_at',
+        ]);
+
+        return parent::getEloquentQuery()->with([
+            'activeDigitalCertificate' => fn ($query) => $query->select($metadata),
+            'pendingDigitalCertificate' => fn ($query) => $query->select($metadata),
+            'latestDigitalCertificate' => fn ($query) => $query->select($metadata),
+        ]);
+    }
 
     public static function form(Schema $schema): Schema
     {
@@ -89,6 +108,7 @@ class CompanyResource extends Resource
                     TextInput::make('address.state')
                         ->label('UF'),
                 ]),
+            CompanyCertificateSchema::make(),
         ]);
     }
 
@@ -103,6 +123,17 @@ class CompanyResource extends Resource
                 TextColumn::make('document_number')
                     ->label('Documento')
                     ->searchable(),
+                TextColumn::make('certificate_status')
+                    ->label('Certificado A1')
+                    ->state(fn (Company $record): string => CompanyCertificateOverview::status($record))
+                    ->formatStateUsing(fn (string $state): string => CompanyCertificateOverview::labels()[$state])
+                    ->badge()->color(fn (string $state): string => CompanyCertificateOverview::color($state)),
+                TextColumn::make('activeDigitalCertificate.valid_until')
+                    ->label('Validade do A1')->dateTime('d/m/Y H:i')->sortable()->placeholder('—'),
+                TextColumn::make('certificate_update')
+                    ->label('Atualização do A1')
+                    ->state(fn (Company $record): string => CompanyCertificateOverview::pendingLabel($record))
+                    ->badge()->color(fn (Company $record): string => $record->pendingDigitalCertificate ? 'warning' : 'gray'),
                 TextColumn::make('email')
                     ->label('E-mail')
                     ->searchable(),
@@ -117,6 +148,16 @@ class CompanyResource extends Resource
                     ->label('Atualizada em')
                     ->dateTime('d/m/Y H:i')
                     ->sortable(),
+            ])
+            ->filters([
+                SelectFilter::make('digital_certificate_status')
+                    ->label('Situação do certificado')
+                    ->options([
+                        ...CompanyCertificateOverview::labels(),
+                        'valid' => 'Válido (mais de 60 dias)',
+                        'pending' => 'Com atualização pendente',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => CompanyCertificateOverview::applyFilter($query, $data['value'] ?? null)),
             ])
             ->defaultSort('name');
     }

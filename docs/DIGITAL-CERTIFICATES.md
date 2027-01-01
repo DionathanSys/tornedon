@@ -12,6 +12,14 @@ Uma ação em **Configurações → Identidade da Empresa → Atualizar certific
 - Comunicação de certificados com a IntegraNotas usa HTTP Client Laravel: HTTPS com verificação TLS, destinos fixos, sem redirects/retries automáticos, timeouts e respostas sanitizadas. Não usa o transporte do SDK instalado, que desabilita a verificação TLS.
 - O loader operacional não lê `companies.certificate`, senha de preferência, arquivos locais, discos padrão/public ou `openssl -legacy`.
 
+## Acompanhamento no painel Management
+
+Em **Management → Empresas**, a listagem mostra a situação do A1, sua validade (ordenável) e se existe atualização pendente. O filtro **Situação do certificado** permite localizar empresas sem certificado ativo, certificados vencidos, ainda não vigentes, com vencimento em até 60 dias, válidos por mais de 60 dias ou com atualização pendente.
+
+Ao editar uma empresa, a seção **Certificado digital A1** mostra titular, CNPJ, emissor, início/fim de validade, prazo restante, ativação, último envio confirmado à IntegraNotas e a última versão/tentativa. Uma versão pendente ou rejeitada é apresentada separadamente do certificado ativo: a falha de uma troca não faz a tela declarar que o A1 anterior deixou de ser válido. Migração sem envio remoto não aparece como sincronização confirmada.
+
+Esse acompanhamento segue o acesso administrativo já existente ao cadastro de empresas do Management e utiliza somente metadados. A relação do certificado ativo confere também a empresa proprietária; um ponteiro inconsistente não expõe metadados de outra empresa. A página não faz consulta automática ao R2, à SEFAZ ou à IntegraNotas; validade local e histórico de envio não substituem o diagnóstico operacional. Segredos e referências privadas de armazenamento não são exibidos.
+
 ## Configuração de produção — corrigir antes do deploy
 
 No `.env` efetivamente utilizado pelo PHP-FPM e CLI (os exemplos do Supervisor usam `/var/www/tornedon`):
