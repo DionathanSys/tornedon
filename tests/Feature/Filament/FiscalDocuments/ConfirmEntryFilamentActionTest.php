@@ -148,6 +148,35 @@ class ConfirmEntryFilamentActionTest extends TestCase
         $this->assertDatabaseCount('account_payable_installment_payments', 0);
     }
 
+    public function test_financial_fields_are_rendered_when_the_payable_toggle_changes(): void
+    {
+        [$document] = $this->preparePendingEntry();
+
+        $page = Livewire::test(EditFiscalDocument::class, ['record' => (string) $document->getRouteKey()])
+            ->mountAction('confirmEntry')
+            ->set('mountedActions.0.data.generate_account_payable_now', true);
+
+        $partials = implode('', $page->effects['partials'] ?? []);
+        $this->assertStringContainsString('Método de Pagamento', $partials);
+        $this->assertStringContainsString('Primeiro Vencimento', $partials);
+        $this->assertStringContainsString('Qtd. Parcelas', $partials);
+
+        $page->set('mountedActions.0.data.payment_method', Method::CREDIT_CARD->value);
+
+        $partials = implode('', $page->effects['partials'] ?? []);
+        $this->assertStringContainsString('Cartão Corporativo', $partials);
+        $this->assertStringContainsString('Condição de Pagamento', $partials);
+        $this->assertStringNotContainsString('Primeiro Vencimento', $partials);
+
+        $page->set('mountedActions.0.data.generate_account_payable_now', false);
+
+        $partials = implode('', $page->effects['partials'] ?? []);
+        $this->assertStringContainsString('Gerar conta a pagar agora?', $partials);
+        $this->assertStringNotContainsString('Método de Pagamento', $partials);
+        $this->assertStringNotContainsString('Cartão Corporativo', $partials);
+        $this->assertFalse($document->fresh()->confirmed);
+    }
+
     public function test_invalid_entry_notifies_the_user_and_logs_the_blocking_field(): void
     {
         [$document] = $this->preparePendingEntry();
@@ -168,8 +197,7 @@ class ConfirmEntryFilamentActionTest extends TestCase
         $preview = $fields->first(fn ($field) => $field instanceof View && $field->getView() === 'filament.financial.acquisition-cost-preview');
         $this->assertStringContainsString('R$ 50,00', $preview->toHtml());
 
-        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) =>
-            ($context['fiscal_document_id'] ?? null) === $document->id
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context) => ($context['fiscal_document_id'] ?? null) === $document->id
             && in_array('mountedActions.0.data.payment_method', $context['fields'] ?? [], true)
         );
         $this->assertFalse($document->fresh()->confirmed);

@@ -28,6 +28,10 @@ class AcquisitionCostsSchema
                 ->filter(fn ($part): bool => filled($part))->implode(' — ')];
         });
 
+        $costPreviewComponents = $hasReceipts
+            ? ['acquisition_cost_preview', '../receipt_reconciliation']
+            : ['acquisition_cost_preview'];
+
         return Section::make('Custo de aquisição para o estoque')
             ->collapsed()
             ->description('Informe apenas valores adicionais. O cálculo já inclui frete, seguro, despesas e descontos dos itens. Os ajustes não alteram o valor da nota nem geram contas a pagar. Lance cobranças separadas no financeiro.')
@@ -36,20 +40,19 @@ class AcquisitionCostsSchema
                     ->partiallyRenderComponentsAfterStateUpdated(['cost_fields']),
                 Group::make()->key('cost_fields')->view('filament.financial.acquisition-cost-fields')
                     ->columns(['md' => 2, 'xl' => 5])
-                    ->partiallyRenderComponentsAfterStateUpdated($hasReceipts
-                        ? ['cost_fields.acquisition_cost_preview', 'receipt_reconciliation']
-                        : ['cost_fields.acquisition_cost_preview'])
                     ->schema([
-                        self::amount('acquisition_costs.freight', 'Frete adicional'),
-                        self::amount('acquisition_costs.insurance', 'Seguro adicional'),
-                        self::amount('acquisition_costs.expenses', 'Despesas adicionais'),
+                        self::amount('acquisition_costs.freight', 'Frete adicional')->partiallyRenderComponentsAfterStateUpdated($costPreviewComponents),
+                        self::amount('acquisition_costs.insurance', 'Seguro adicional')->partiallyRenderComponentsAfterStateUpdated($costPreviewComponents),
+                        self::amount('acquisition_costs.expenses', 'Despesas adicionais')->partiallyRenderComponentsAfterStateUpdated($costPreviewComponents),
                         Select::make('acquisition_costs.allocation')->label('Rateio dos valores adicionais')
                             ->options(['value' => 'Proporcional ao valor líquido dos itens', 'weight' => 'Proporcional ao peso bruto', 'manual' => 'Manual por item'])
-                            ->default('value')->required()->native(false)->live()->columnSpan(['xl' => 2]),
+                            ->default('value')->required()->native(false)->live()->columnSpan(['xl' => 2])
+                            ->partiallyRenderComponentsAfterStateUpdated($costPreviewComponents),
                         Repeater::make('acquisition_costs.items')->label('Complementos tributários e rateio por item')
                             ->default($document->items->map(fn ($item): array => ['id' => $item->id, 'extra' => 0, 'tax_addition' => 0, 'tax_credit' => 0])->all())
                             ->addable(false)->deletable(false)->reorderable(false)
                             ->columns(['md' => 3])->columnSpanFull()->live(onBlur: true)
+                            ->partiallyRenderComponentsAfterStateUpdated($costPreviewComponents)
                             ->itemLabel(fn (array $state): string => $labels->get($state['id'] ?? null, 'Item não identificado'))
                             ->collapsible()
                             ->helperText('Adicione apenas tributos não recuperáveis fora do preço, como IPI ou ST, e deduza somente créditos aproveitáveis conforme o regime e a operação.')
