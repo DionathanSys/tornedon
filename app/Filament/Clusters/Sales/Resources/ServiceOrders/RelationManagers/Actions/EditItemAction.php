@@ -31,6 +31,7 @@ final class EditItemAction
                 );
                 $data['quantity'] = $record->quantity;
                 $data['unit_price'] = $record->unit_price;
+                $data['unit_cost'] = $record->unit_cost;
                 $data['discount_amount'] = $record->discount_amount;
                 $data['discount_percentage'] = $record->discount_percentage;
                 $data['total_amount'] = $record->total_amount;

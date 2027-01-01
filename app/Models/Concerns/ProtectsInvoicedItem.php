@@ -32,7 +32,7 @@ trait ProtectsInvoicedItem
                     throw ValidationException::withMessages(['invoice_discount_amount' => 'O desconto de fechamento exige uma fatura pendente.']);
                 }
             }
-            if (! $item->exists || $item->isDirty(['requisition_id', 'service_order_id', 'product_id', 'service_id', 'quantity', 'unit_price', 'discount_amount', 'discount_percentage', 'unit_of_measure', 'quantity_in_base_unit', 'conversion_factor_snapshot'])) {
+            if (! $item->exists || $item->isDirty(['requisition_id', 'service_order_id', 'product_id', 'service_id', 'quantity', 'unit_price', 'unit_cost', 'discount_amount', 'discount_percentage', 'unit_of_measure', 'quantity_in_base_unit', 'conversion_factor_snapshot'])) {
                 $check($item);
             }
         });

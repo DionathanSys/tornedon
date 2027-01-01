@@ -97,6 +97,12 @@ class ServiceItemForm
                         'preserveDiscountOnValueChange' => true,
                         'enforceEffectiveMinSalePrice' => $enforceEffectiveMinSalePrice,
                     ]),
+                    TextInput::make('unit_cost')
+                        ->label('Custo unitário do serviço (R$)')
+                        ->numeric()
+                        ->minValue(0)
+                        ->step(0.01)
+                        ->helperText('Custo por unidade executada, utilizado no relatório de lucro.'),
                 ]),
             Textarea::make('observations')
                 ->label('Observacoes')

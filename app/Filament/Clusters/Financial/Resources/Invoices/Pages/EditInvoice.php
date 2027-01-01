@@ -11,6 +11,7 @@ use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\GenerateAcc
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\GenerateFiscalDocumentAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ImportRecordsAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\InvoiceDiscountAction;
+use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\InvoiceProfitReportAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\PreviewInvoicePdfAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ReturnInvoiceToPendingAction;
 use App\Filament\Clusters\Financial\Resources\Invoices\Pages\Actions\ReverseInvoiceBillingAction;
@@ -89,6 +90,7 @@ class EditInvoice extends EditRecord
             ActionGroup::make([
                 FiscalWorkspaceActions::invoice(),
                 InvoiceDiscountAction::make(),
+                InvoiceProfitReportAction::make(),
                 ConfirmInvoiceAction::make()
                     ->size(Size::Small),
                 ReturnInvoiceToPendingAction::make()

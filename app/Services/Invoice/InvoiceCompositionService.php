@@ -96,6 +96,7 @@ class InvoiceCompositionService
                 'quantity' => (string) $quantity,
                 'unit_of_measure' => $item->unit_of_measure instanceof \BackedEnum ? $item->unit_of_measure->value : $item->unit_of_measure,
                 'unit_price' => $this->cents($unitPrice),
+                'unit_cost' => $item->unit_cost === null ? null : $this->cents($item->unit_cost),
                 'gross_amount' => $this->cents($production ? (float) $quantity * (float) $unitPrice : $item->gross_amount),
                 'discount_amount' => $this->cents($production ? 0 : $item->discount_amount),
                 'invoice_discount_amount' => $this->cents($production ? 0 : $item->invoice_discount_amount),
