@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CreatesDigitalCertificates;
 use Tests\TestCase;
 
@@ -31,7 +32,8 @@ class CompanyDigitalCertificateTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_owner_can_update_certificate_through_dedicated_action_and_action_state_is_cleared(): void
+    #[DataProvider('certificateEditors')]
+    public function test_authorized_member_can_update_certificate_through_dedicated_action_and_action_state_is_cleared(string $accessMode, bool $owner): void
     {
         config(['digital-certificates.enabled' => true, 'digital-certificates.keys.v1' => base64_encode(random_bytes(32)),
             'filesystems.disks.r2.endpoint' => 'https://r2.example.test']);
@@ -40,7 +42,14 @@ class CompanyDigitalCertificateTest extends TestCase
         $fixture = $this->certificateFixture();
         $company = Company::factory()->create(['document_number' => '12345678000199']);
         $user = User::factory()->create(['password' => Hash::make('login-secret')]);
-        $user->companies()->attach($company, ['role' => 'owner', 'is_active' => true]);
+        $user->companies()->attach($company, ['role' => $owner ? 'owner' : 'admin', 'is_active' => true, 'access_mode' => $accessMode]);
+        if (! $owner) {
+            $role = CompanyRole::create(['company_id' => $company->id, 'name' => 'Administrador da empresa',
+                'permissions' => ['digital_certificate.view' => 'company', 'digital_certificate.update' => 'company'],
+                'panels' => ['admin'], 'is_active' => true]);
+            CompanyRoleAssignment::create(['company_id' => $company->id, 'user_id' => $user->id,
+                'company_role_id' => $role->id, 'granted_by' => $user->id, 'is_active' => true]);
+        }
         $this->actingAs($user);
         Filament::setCurrentPanel('admin');
         Filament::setTenant($company);
@@ -65,6 +74,15 @@ class CompanyDigitalCertificateTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public static function certificateEditors(): array
+    {
+        return [
+            'legacy owner' => ['legacy', true],
+            'legacy admin with explicit role grant' => ['legacy', false],
+            'managed admin with explicit role grant' => ['roles', false],
+        ];
+    }
+
     public function test_legacy_non_owner_cannot_access_digital_certificate_actions_and_tenant_membership_is_mandatory(): void
     {
         $company = Company::factory()->create();
@@ -76,7 +94,7 @@ class CompanyDigitalCertificateTest extends TestCase
         $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
         Livewire::test(CompanySettings::class)
             ->assertSee('Certificado Digital')
-            ->assertSee('restrita ao proprietário (owner)')
+            ->assertSee('O papel precisa estar atribuído ao seu usuário')
             ->assertDontSee('Nenhum certificado disponível para DF-e')
             ->assertActionHidden('updateDigitalCertificate');
         Filament::setTenant(Company::factory()->create());
@@ -102,5 +120,105 @@ class CompanyDigitalCertificateTest extends TestCase
         $assignment->update(['is_active' => false]);
         $this->assertFalse(CompanySettings::canAccess());
         $component->call('save')->assertForbidden();
+    }
+
+    public function test_explicit_role_grant_is_respected_on_a_legacy_admin_membership_and_is_revocable(): void
+    {
+        $company = Company::factory()->create();
+        $user = User::factory()->create();
+        $user->companies()->attach($company, ['role' => 'admin', 'is_active' => true, 'access_mode' => 'legacy']);
+        $role = CompanyRole::create(['company_id' => $company->id, 'name' => 'Administrador da empresa',
+            'permissions' => [], 'panels' => ['admin'], 'is_active' => true]);
+        $assignment = CompanyRoleAssignment::create(['company_id' => $company->id, 'user_id' => $user->id,
+            'company_role_id' => $role->id, 'granted_by' => $user->id, 'is_active' => true]);
+        $this->actingAs($user);
+        Filament::setCurrentPanel('admin');
+        Filament::setTenant($company);
+        $component = Livewire::test(CompanySettings::class)->assertActionHidden('updateDigitalCertificate');
+
+        $role->update(['permissions' => ['digital_certificate.view' => 'company', 'digital_certificate.update' => 'company']]);
+
+        $this->assertTrue(app(DigitalCertificateAccess::class)->allows());
+        $this->assertTrue(app(DigitalCertificateAccess::class)->allows('view'));
+        $component->call('$refresh')->assertActionVisible('updateDigitalCertificate')
+            ->assertDontSee('restrita ao proprietário (owner)')
+            ->mountAction('updateDigitalCertificate')->assertActionMounted('updateDigitalCertificate')
+            ->assertFormFieldExists('a1_password')->unmountAction();
+
+        $assignment->update(['is_active' => false]);
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
+        $component->call('$refresh')->assertActionHidden('updateDigitalCertificate');
+    }
+
+    public function test_a_legacy_admin_with_only_view_permission_cannot_update_certificate(): void
+    {
+        $company = Company::factory()->create();
+        $user = User::factory()->create();
+        $user->companies()->attach($company, ['role' => 'admin', 'is_active' => true, 'access_mode' => 'legacy']);
+        $role = CompanyRole::create(['company_id' => $company->id, 'name' => 'Consulta de certificados',
+            'permissions' => ['digital_certificate.view' => 'company'], 'panels' => ['admin'], 'is_active' => true]);
+        CompanyRoleAssignment::create(['company_id' => $company->id, 'user_id' => $user->id,
+            'company_role_id' => $role->id, 'granted_by' => $user->id, 'is_active' => true]);
+        $this->actingAs($user);
+        Filament::setCurrentPanel('admin');
+        Filament::setTenant($company);
+
+        $this->assertTrue(app(DigitalCertificateAccess::class)->allows('view'));
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
+        Livewire::test(CompanySettings::class)->assertSee('Seu usuário pode consultar o certificado')
+            ->assertActionVisible('consultRemoteCertificate')->assertActionHidden('updateDigitalCertificate');
+    }
+
+    #[DataProvider('invalidCertificateGrants')]
+    public function test_explicit_grants_still_require_active_membership_role_assignment_and_matching_company(string $case): void
+    {
+        $company = Company::factory()->create(['is_active' => $case !== 'inactive_company']);
+        $otherCompany = Company::factory()->create();
+        $user = User::factory()->create(['is_active' => $case !== 'inactive_user', 'is_admin' => $case === 'global_admin_without_assignment']);
+        $user->companies()->attach($company, ['role' => 'admin', 'is_active' => $case !== 'inactive_membership', 'access_mode' => 'legacy']);
+        $role = CompanyRole::create(['company_id' => $case === 'foreign_role' ? $otherCompany->id : $company->id,
+            'name' => 'Administrador da empresa', 'is_active' => $case !== 'inactive_role', 'panels' => ['admin'],
+            'permissions' => ['digital_certificate.view' => 'company', 'digital_certificate.update' => 'company']]);
+        if (! in_array($case, ['unassigned_role', 'global_admin_without_assignment'], true)) {
+            CompanyRoleAssignment::create(['company_id' => $case === 'foreign_assignment' ? $otherCompany->id : $company->id,
+                'user_id' => $user->id, 'company_role_id' => $role->id, 'granted_by' => $user->id,
+                'is_active' => $case !== 'inactive_assignment']);
+        }
+        $this->actingAs($user);
+        Filament::setCurrentPanel('admin');
+        Filament::setTenant($company);
+
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows('view'));
+    }
+
+    public static function invalidCertificateGrants(): array
+    {
+        return array_map(fn (string $case): array => [$case], [
+            'unassigned_role', 'global_admin_without_assignment', 'inactive_role', 'inactive_assignment',
+            'inactive_membership', 'inactive_user', 'inactive_company', 'foreign_role', 'foreign_assignment',
+        ]);
+    }
+
+    #[DataProvider('ownersRequiringExplicitGrants')]
+    public function test_owner_fallback_does_not_bypass_managed_permissions_or_bpo(string $accessMode, string $panel): void
+    {
+        $company = Company::factory()->create();
+        $user = User::factory()->create();
+        $user->companies()->attach($company, ['role' => 'owner', 'is_active' => true, 'access_mode' => $accessMode]);
+        $this->actingAs($user);
+        Filament::setCurrentPanel($panel);
+        Filament::setTenant($company);
+
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
+        $this->assertFalse(app(DigitalCertificateAccess::class)->allows('view'));
+    }
+
+    public static function ownersRequiringExplicitGrants(): array
+    {
+        return [
+            'managed owner' => ['roles', 'admin'],
+            'legacy owner in BPO' => ['legacy', 'bpo'],
+        ];
     }
 }

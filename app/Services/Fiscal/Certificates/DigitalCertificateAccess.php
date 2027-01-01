@@ -11,16 +11,21 @@ class DigitalCertificateAccess
 {
     public function allows(string $action = 'update'): bool
     {
+        if (! in_array($action, ['view', 'update'], true)) {
+            return false;
+        }
         $company = Filament::getTenant();
         $user = Filament::auth()->user();
         if (! $company instanceof Company || ! $user instanceof User || ! $user->isActive() || ! $company->is_active || ! $user->canAccessTenant($company)) {
             return false;
         }
         $access = app(CompanyAuthorization::class);
-        if ($access->requiresRoleAuthorization($user, $company, Filament::getCurrentPanel()?->getId())) {
-            return $access->allows($user, $company, 'digital_certificate.'.$action);
+        // Explicit company grants also apply to existing memberships not yet migrated to roles mode.
+        if ($access->allows($user, $company, 'digital_certificate.'.$action)) {
+            return true;
         }
 
-        return $access->membership($user, $company)?->role === 'owner';
+        return ! $access->requiresRoleAuthorization($user, $company, Filament::getCurrentPanel()?->getId())
+            && $access->membership($user, $company)?->role === 'owner';
     }
 }
