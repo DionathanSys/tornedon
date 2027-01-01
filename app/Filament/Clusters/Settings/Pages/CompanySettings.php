@@ -6,6 +6,7 @@ use App\Filament\Clusters\Settings\SettingsCluster;
 use App\Filament\Concerns\AuthorizesCompanyPermission;
 use App\Models\Company;
 use App\Models\CompanyDigitalCertificate;
+use App\Services\Access\CompanyAuthorization;
 use App\Services\Company\CompanyLogoStorageService;
 use App\Services\Fiscal\Certificates\CertificateException;
 use App\Services\Fiscal\Certificates\DigitalCertificateAccess;
@@ -168,11 +169,13 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
                     ->columns(['md' => 2, 'lg' => 2]),
 
                 Section::make('Certificado Digital')
-                    ->description('Gestão única do A1 para IntegraNotas, consulta DF-e e manifestações diretas na SEFAZ. Utilize a ação Atualizar certificado digital no topo da página.')
+                    ->description('Gestão única do A1 para IntegraNotas, consulta DF-e e manifestações diretas na SEFAZ.')
                     ->icon('heroicon-o-shield-check')
-                    ->visible(fn () => app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows())
                     ->schema([
-                        TextEntry::make('certificate_status')->label('Situação')->state(fn () => $this->certificateStatus()),
+                        TextEntry::make('certificate_access')->label('Como acessar')
+                            ->state(fn () => $this->certificateAccessMessage())->columnSpanFull(),
+                        TextEntry::make('certificate_status')->label('Situação')->state(fn () => $this->certificateStatus())
+                            ->visible(fn () => app(DigitalCertificateAccess::class)->allows('view') || app(DigitalCertificateAccess::class)->allows()),
                     ])
                     ->columns(['md' => 2, 'lg' => 2]),
             ])
@@ -342,6 +345,22 @@ class CompanySettings extends Page implements Forms\Contracts\HasForms
         } catch (CertificateException) {
             return null;
         }
+    }
+
+    private function certificateAccessMessage(): string
+    {
+        $access = app(DigitalCertificateAccess::class);
+        if ($access->allows()) {
+            return 'Utilize o botão “Atualizar certificado digital” no topo desta página para enviar o A1 e a senha. A consulta do certificado na IntegraNotas também está no topo.';
+        }
+        if ($access->allows('view')) {
+            return 'Seu usuário pode consultar o certificado. Para atualizá-lo, solicite a permissão “Atualizar certificado digital” (digital_certificate.update) ao responsável pela equipe.';
+        }
+        if (app(CompanyAuthorization::class)->requiresRoleAuthorization(Filament::auth()->user(), Filament::getTenant(), Filament::getCurrentPanel()?->getId())) {
+            return 'Seu papel não tem acesso ao certificado digital. Solicite as permissões “Consultar certificado digital” (digital_certificate.view) e “Atualizar certificado digital” (digital_certificate.update) ao responsável pela equipe.';
+        }
+
+        return 'Seu vínculo permite acessar o cadastro da empresa, mas a gestão do certificado digital está restrita ao proprietário (owner) nos vínculos antigos. Acesse com o proprietário ou solicite a configuração de um papel com as permissões específicas de certificado digital.';
     }
 
     private function throttleCertificateAction(): void

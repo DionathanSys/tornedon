@@ -49,6 +49,9 @@ class CompanyDigitalCertificateTest extends TestCase
         $this->mock(IntegranotasRateLimiter::class, fn ($mock) => $mock->shouldReceive('run')->andReturnUsing(fn ($t, $b, $k, $cb) => $cb()));
         Http::fake(['*' => Http::response(['sucesso' => true, 'codigo' => 200])]);
         Livewire::test(CompanySettings::class)
+            ->assertSee('Certificado Digital')
+            ->assertSee('Atualizar certificado digital')
+            ->assertSee('no topo desta página')
             ->mountAction('updateDigitalCertificate')
             ->setActionData([
                 'environment' => 1,
@@ -71,7 +74,11 @@ class CompanyDigitalCertificateTest extends TestCase
         Filament::setCurrentPanel('admin');
         Filament::setTenant($company);
         $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
-        Livewire::test(CompanySettings::class)->assertActionHidden('updateDigitalCertificate');
+        Livewire::test(CompanySettings::class)
+            ->assertSee('Certificado Digital')
+            ->assertSee('restrita ao proprietário (owner)')
+            ->assertDontSee('Nenhum certificado disponível para DF-e')
+            ->assertActionHidden('updateDigitalCertificate');
         Filament::setTenant(Company::factory()->create());
         $this->assertFalse(app(DigitalCertificateAccess::class)->allows());
     }
@@ -88,7 +95,9 @@ class CompanyDigitalCertificateTest extends TestCase
         Filament::setCurrentPanel('admin');
         Filament::setTenant($company);
         $this->assertTrue(CompanySettings::canAccess());
-        Livewire::test(CompanySettings::class)->assertActionHidden('updateDigitalCertificate')->call('save')->assertForbidden();
+        Livewire::test(CompanySettings::class)
+            ->assertSee('Seu usuário pode consultar o certificado')
+            ->assertActionHidden('updateDigitalCertificate')->call('save')->assertForbidden();
         $component = Livewire::test(CompanySettings::class);
         $assignment->update(['is_active' => false]);
         $this->assertFalse(CompanySettings::canAccess());
