@@ -8,6 +8,7 @@ use App\Filament\Clusters\Sales\Resources\ServiceOrders\Pages\ListServiceOrders;
 use App\Filament\Clusters\Sales\Resources\ServiceOrders\ServiceOrderResource;
 use App\Models\Company;
 use App\Models\Equipment;
+use App\Models\Invoice;
 use App\Models\Partner;
 use App\Models\Product;
 use App\Models\Requisition;
@@ -117,15 +118,63 @@ class ServiceOrdersTableTest extends TestCase
         ]);
 
         Livewire::test(ListServiceOrders::class)
-            ->filterTable('order_date', ['from' => '2026-10-02', 'until' => '2026-10-03'])
+            ->filterTable('order_date', ['order_date' => '02/10/2026 - 03/10/2026'])
             ->assertCanSeeTableRecords([$start, $end])
             ->assertCanNotSeeTableRecords([$before, $after, $otherTenant])
-            ->filterTable('order_date', ['from' => '2026-10-03', 'until' => null])
-            ->assertCanSeeTableRecords([$end, $after])
-            ->assertCanNotSeeTableRecords([$before, $start, $otherTenant])
-            ->filterTable('order_date', ['from' => null, 'until' => '2026-10-02'])
-            ->assertCanSeeTableRecords([$before, $start])
-            ->assertCanNotSeeTableRecords([$end, $after, $otherTenant]);
+            ->filterTable('order_date', ['order_date' => '03/10/2026 - 03/10/2026'])
+            ->assertCanSeeTableRecords([$end])
+            ->assertCanNotSeeTableRecords([$before, $start, $after, $otherTenant])
+            ->removeTableFilter('order_date')
+            ->assertCanSeeTableRecords([$before, $start, $end, $after])
+            ->assertCanNotSeeTableRecords([$otherTenant]);
+    }
+
+    public function test_invoice_number_filter_matches_the_invoice_and_preserves_tenant_scope(): void
+    {
+        $invoice = Invoice::query()->create([
+            'company_id' => $this->company->id,
+            'customer_id' => $this->customer->id,
+            'invoice_number' => 'FAT-123',
+            'status' => \App\Enum\Invoice\Status::PENDING,
+            'invoice_date' => today(),
+            'created_by' => $this->user->id,
+        ]);
+        $otherInvoice = Invoice::query()->create([
+            'company_id' => $this->company->id,
+            'customer_id' => $this->customer->id,
+            'invoice_number' => 'FAT-1234',
+            'status' => \App\Enum\Invoice\Status::PENDING,
+            'invoice_date' => today(),
+            'created_by' => $this->user->id,
+        ]);
+        $order = $this->createOrder(['invoice_id' => $invoice->id]);
+        $differentInvoice = $this->createOrder(['invoice_id' => $otherInvoice->id]);
+        $withoutInvoice = $this->createOrder();
+        $otherCompany = Company::factory()->create();
+        $otherTenantInvoice = Invoice::query()->create([
+            'company_id' => $otherCompany->id,
+            'customer_id' => $this->customer->id,
+            'invoice_number' => 'FAT-123',
+            'status' => \App\Enum\Invoice\Status::PENDING,
+            'invoice_date' => today(),
+            'created_by' => $this->user->id,
+        ]);
+        $otherTenant = $this->createOrder([
+            'company_id' => $otherCompany->id,
+            'invoice_id' => $otherTenantInvoice->id,
+        ]);
+
+        Livewire::test(ListServiceOrders::class)
+            ->filterTable('invoice_number', ['invoice_number' => ' FAT-123 '])
+            ->assertCanSeeTableRecords([$order])
+            ->assertCanNotSeeTableRecords([$differentInvoice, $withoutInvoice, $otherTenant])
+            ->assertSee('Número da fatura: FAT-123')
+            ->filterTable('invoice_number', ['invoice_number' => 'inexistente'])
+            ->assertCanNotSeeTableRecords([$order, $differentInvoice, $withoutInvoice, $otherTenant])
+            ->removeTableFilter('invoice_number')
+            ->assertDontSee('Número da fatura:')
+            ->assertCanSeeTableRecords([$order, $differentInvoice, $withoutInvoice])
+            ->assertCanNotSeeTableRecords([$otherTenant]);
     }
 
     public function test_applied_filters_display_indicators_and_can_be_removed(): void
@@ -151,18 +200,16 @@ class ServiceOrdersTableTest extends TestCase
             ->assertSee('Status: Aberta')
             ->filterTable('type', ['manutencao'])
             ->assertSee('Tipo: Manutenção')
-            ->filterTable('order_date', ['from' => '2026-10-01', 'until' => '2026-10-03'])
-            ->assertSee('Data da ordem: de 01/10/2026')
-            ->assertSee('Data da ordem: até 03/10/2026')
+            ->filterTable('order_date', ['order_date' => '01/10/2026 - 03/10/2026'])
+            ->assertSee('01/10/2026 - 03/10/2026')
             ->assertCanSeeTableRecords([$order])
             ->removeTableFilter('customer_id')
             ->assertDontSee('Cliente: '.$this->customer->name)
             ->assertSee('Equipamento: Caminhão de teste — ABC1D23')
             ->removeTableFilter('equipment_id')
             ->assertDontSee('Equipamento: Caminhão de teste — ABC1D23')
-            ->removeTableFilter('order_date', 'from')
-            ->assertDontSee('Data da ordem: de 01/10/2026')
-            ->assertSee('Data da ordem: até 03/10/2026')
+            ->removeTableFilter('order_date')
+            ->assertDontSee('01/10/2026 - 03/10/2026')
             ->assertCanSeeTableRecords([$order]);
     }
 

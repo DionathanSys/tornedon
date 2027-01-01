@@ -33,7 +33,7 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Facades\Filament;
-use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\TextInput;
 use Filament\Support\Enums\Size;
 use Filament\Support\Enums\Width;
 use Filament\Support\Icons\Heroicon;
@@ -42,13 +42,12 @@ use Filament\Tables\Enums\ColumnManagerLayout;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Enums\RecordActionsPosition;
 use Filament\Tables\Filters\Filter;
-use Filament\Tables\Filters\Indicator;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Malzariey\FilamentDaterangepickerFilter\Filters\DateRangeFilter;
 
 class ServiceOrdersTable
 {
@@ -222,28 +221,23 @@ class ServiceOrdersTable
                     ->options(State::toSelectArray())
                     ->native(false)
                     ->multiple(),
-                Filter::make('order_date')
+                DateRangeFilter::make('order_date')
                     ->label('Data da Ordem')
+                    ->autoApply()
+                    ->firstDayOfWeek(0)
+                    ->alwaysShowCalendar(),
+                Filter::make('invoice_number')
                     ->schema([
-                        DatePicker::make('from')->label('Data da ordem: de'),
-                        DatePicker::make('until')->label('Data da ordem: até')->afterOrEqual('from'),
+                        TextInput::make('invoice_number')->label('Número da fatura'),
                     ])
                     ->query(fn (Builder $query, array $data): Builder => $query
-                        ->when($data['from'] ?? null, fn (Builder $query, string $date): Builder => $query->where('order_date', '>=', $date))
-                        ->when($data['until'] ?? null, fn (Builder $query, string $date): Builder => $query->where('order_date', '<', Carbon::parse($date)->addDay()->startOfDay())))
-                    ->indicateUsing(function (array $data): array {
-                        $indicators = [];
-
-                        if ($data['from'] ?? null) {
-                            $indicators[] = Indicator::make('Data da ordem: de '.Carbon::parse($data['from'])->format('d/m/Y'))->removeField('from');
-                        }
-
-                        if ($data['until'] ?? null) {
-                            $indicators[] = Indicator::make('Data da ordem: até '.Carbon::parse($data['until'])->format('d/m/Y'))->removeField('until');
-                        }
-
-                        return $indicators;
-                    }),
+                        ->when(filled($data['invoice_number'] ?? null), fn (Builder $query): Builder => $query
+                            ->whereHas('invoice', fn (Builder $query): Builder => $query
+                                ->where('company_id', Filament::getTenant()->id)
+                                ->where('invoice_number', trim($data['invoice_number'])))))
+                    ->indicateUsing(fn (array $data): ?string => filled($data['invoice_number'] ?? null)
+                        ? 'Número da fatura: '.trim($data['invoice_number'])
+                        : null),
                 SelectFilter::make('type')
                     ->label('Tipo')
                     ->options(Type::toSelectArray())
